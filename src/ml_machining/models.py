@@ -66,3 +66,16 @@ def loto_predictions(table):
         X = table[columns].to_numpy()
         out[model_name] = cross_val_predict(model, X, y, cv=LeaveOneGroupOut(), groups=groups)
     return out
+
+def smooth_monotonic(pred, window=5):
+    """Rolling median of the last `window` predictions, then never decreasing."""
+    rolling = pd.Series(pred).rolling(window, min_periods=1).median()
+    return np.maximum.accumulate(rolling.to_numpy())
+
+
+def smooth_by_tool(preds, column, window=5):
+    """Apply smooth_monotonic to one prediction column, separately for each tool in cut order."""
+    smoothed = pd.Series(index=preds.index, dtype=float)
+    for _, d in preds.sort_values("cut").groupby("tool"):
+        smoothed.loc[d.index] = smooth_monotonic(d[column].to_numpy(), window)
+    return smoothed

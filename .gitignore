@@ -1,0 +1,16 @@
+# Virtual environment
+.venv/
+
+# Dataset (downloaded by script, not redistributed)
+data/
+
+# Python clutter
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store

@@ -1,0 +1,7 @@
+model,calibration,coverage,width,coverage_T01,coverage_T02,coverage_T03
+Cut number only,random,0.847,37.373,0.95,0.59,1.0
+Cut number only,tool,0.873,49.681,1.0,0.62,1.0
+Ridge,random,0.653,43.677,0.77,0.55,0.64
+Ridge,tool,0.947,119.49,0.98,0.96,0.9
+Random forest,random,0.553,45.78,0.47,0.52,0.67
+Random forest,tool,0.937,122.137,0.89,0.92,1.0

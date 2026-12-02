@@ -6,9 +6,21 @@ Machine learning for machining: cutting force and tool wear prediction.
 
 ## Status
 
-🚧 Work in progress. Part 1 (tool wear) has data loading, feature
-extraction and baseline models with honest validation. The CNN, conformal
-intervals and Part 2 (cutting force) are still to come.
+Part 1 (tool wear prediction) is complete: features, baselines, a 1D CNN
+and conformal prediction intervals, all tested on unseen tools. The full
+walkthrough is in [notebooks/part1_tool_wear.ipynb](notebooks/part1_tool_wear.ipynb).
+🚧 Part 2 (cutting force) is in progress.
+
+## Key findings (Part 1)
+
+1. **Validation design matters more than model choice.** A random split
+   makes sensor models look about twice as accurate as they are on an
+   unseen tool, and breaks the coverage of conformal intervals.
+2. **On an unseen tool, a simple cut count beats 98 features and a CNN.**
+   The sensor signals shift in blocks of about 10 cuts (likely workpiece
+   batches), and these shifts do not transfer between tools.
+3. **Honest uncertainty is wide.** Intervals calibrated on unseen tools
+   cover 90% as promised, but span about ±60 µm.
 
 ## Scope
 
@@ -23,7 +35,7 @@ production tool.
   shows that the residual-learning approach works, not how accurate it
   would be across all real machining conditions.
 
-## Results so far
+## Results
 
 ### Random splits overstate accuracy
 
@@ -53,11 +65,44 @@ forest's error to 25.9 µm, but it still does not beat the cut-count baseline.
 
 The cut number is only used as a baseline, never as a model input.
 
+### A 1D CNN on raw signals does not fix it
+
+![CNN leave-one-tool-out predictions](figures/cnn_loto_predictions.png)
+
+A convolutional network trained on random 4,096-sample windows of the raw
+signals reaches 27.7 µm leave-one-tool-out RMSE (T01 24.2, T02 32.0,
+T03 26.4; one training seed). That is comparable to the feature models,
+not better than the cut count. It shows the same 10-cut block shifts as
+Ridge, even though it never sees the hand-crafted features, so the shifts
+are in the signals themselves.
+
+### Conformal intervals only keep their promise with tool-based calibration
+
+![Conformal intervals for Ridge](figures/conformal_ridge.png)
+
+| 90% intervals on an unseen tool | Calibrated on | Coverage | Mean width (µm) |
+|---|---|---|---|
+| Cut number only | random split | 85% | 37 |
+| Cut number only | other tool | 87% | 50 |
+| Ridge | random split | 65% | 44 |
+| Ridge | other tool | 95% | 120 |
+| Random forest | random split | 55% | 46 |
+| Random forest | other tool | 94% | 122 |
+
+Split-conformal intervals are prediction ± q, with q taken from errors on
+calibration data. Calibrating on a random split gives intervals that are
+too narrow for a new tool. Calibrating by predicting one training tool from
+the other gives honest coverage, at the cost of width. The cut-count model
+under-covers on T02, which wore faster than the tools it was calibrated on.
+
+### Limitations
+
+Only 3 tools, one material and one machine. One CNN training seed. The
+sampling rate is not used (frequencies are in cycles per sample), and wear
+units are assumed to be µm.
+
 ## Planned
 
-- 1D convolutional neural network (PyTorch) on the raw signals, compared
-  against the feature-based models
-- Conformal prediction intervals for wear estimates
 - Kienzle residual-learning cutting force model across several materials,
   tested with leave-one-material-out validation
 - A written technical report covering both parts
@@ -91,7 +136,18 @@ python3 scripts/prepare_data.py      # check the data is in place
 python3 scripts/build_features.py    # 300 cuts x 98 features
 python3 scripts/run_baselines.py     # random split vs leave-one-tool-out
 python3 scripts/plot_headline.py     # the chart above
+python3 scripts/run_conformal.py     # conformal interval coverage
+python3 scripts/plot_conformal.py
+
+# Optional CNN (needs PyTorch)
+python3 -m pip install -e ".[cnn]"
+python3 scripts/build_signal_array.py   # cache raw signals (~270 MB)
+python3 scripts/run_cnn.py
+python3 scripts/plot_cnn.py
 ```
+
+The notebook in `notebooks/` reads only the committed `results/` and
+`figures/`, so it runs without downloading the data.
 
 ## Tests
 

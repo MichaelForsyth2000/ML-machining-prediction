@@ -148,6 +148,40 @@ python3 scripts/plot_cnn.py
 
 The notebook in `notebooks/` reads only the committed `results/` and
 `figures/`, so it runs without downloading the data.
+ 
+## Run the wear prediction API
+
+The trained Ridge model is served by a small FastAPI app. Upload one cut's
+signal CSV (columns `F_x, F_y, F_z, M_z, A_x, A_y, A_z`) and get back the
+estimated flank wear with a 90% conformal interval (± 41.8 µm, calibrated
+leave-one-tool-out).
+
+With Docker:
+
+```
+docker build -t wear-api .
+docker run -p 8000:8000 wear-api
+```
+
+Or with Python:
+
+```
+python3 -m pip install -e ".[api]"
+uvicorn ml_machining.api:app
+```
+
+Then open http://127.0.0.1:8000/docs to try it in the browser.
+
+Example response:
+
+```json
+{"wear_um": 111.9, "lower_um": 70.1, "upper_um": 153.7, "confidence": 0.9,
+ "note": "Estimate of current flank wear for this cut. Calibrated on 3 tools; not a forecast."}
+```
+
+Predictions are only calibrated for setups like HMoTP's (same sensors,
+material and machine). Other machines would need recalibration on their own
+measured cuts.
 
 ## Tests
 

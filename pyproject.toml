@@ -13,8 +13,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "jupyter"]
+dev = ["pytest", "jupyter", "httpx"]
 cnn = ["torch"]
+api = ["fastapi", "uvicorn", "python-multipart"]
 
 [build-system]
 requires = ["setuptools>=61"]

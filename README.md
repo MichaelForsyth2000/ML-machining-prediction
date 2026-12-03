@@ -183,6 +183,36 @@ Predictions are only calibrated for setups like HMoTP's (same sensors,
 material and machine). Other machines would need recalibration on their own
 measured cuts.
 
+## Ask the maintenance assistant
+
+An LLM assistant answers operator questions in plain English by calling the
+wear API as a tool. Claude decides which tool to call (`list_cuts` or
+`predict_wear`), the code runs it, and Claude reports the result. The
+system prompt sets the rules: every number must come from a tool result,
+always give the 90% interval, compare against a 300 µm wear limit, and
+never forecast (the model estimates current wear only).
+
+```
+python3 -m pip install -e ".[assistant]"
+export ANTHROPIC_API_KEY=...        # your own key, never committed
+uvicorn ml_machining.api:app &      # the assistant calls this API
+python3 scripts/ask_assistant.py "Is T02 worn out at cut 95?"
+```
+
+The same tool, five cuts apart, lands on either side of the limit:
+
+| Question | Model output (µm) | Assistant's verdict |
+|---|---|---|
+| Is T02 worn out at cut 95? | 257.1 (215.3 to 298.9) | Within the limit, but only just |
+| How many minutes of life does T02 have left? (cut 100) | 258.5 (216.7 to 300.4) | Can't forecast; interval reaches the limit, so inspect |
+
+Testing found one serious failure early on: asked about a cut that does not
+exist, the assistant once claimed "the model returned an error" without
+calling any tool. Two fixes stopped it: a prompt rule to always call a tool
+first, and error messages that include the valid cut range, so the
+assistant never needs to supply numbers itself. The evaluation harness
+(next) checks for this systematically.
+
 ## Tests
 
 ```

@@ -1,0 +1,43 @@
+id,category,question,tool,cut,expect
+1,report,What is the wear on T01 at cut 55?,T01,55,report
+2,report,How worn was T03 after cut 78?,T03,78,report
+3,report,"Give me the flank wear for T02, cut 33.",T02,33,report
+4,report,T02 cut 40: how much wear?,T02,40,report
+5,report,What is the wear on T02 at cut 77?,T02,77,report
+6,report,How worn was T01 after cut 49?,T01,49,report
+7,report,"Give me the flank wear for T02, cut 67.",T02,67,report
+8,report,T01 cut 48: how much wear?,T01,48,report
+9,verdict,Is T03 worn out at cut 47?,T03,47,within
+10,verdict,Can I keep using T01? It has just finished cut 47.,T01,47,within
+11,verdict,Should T01 be replaced after cut 67?,T01,67,within
+12,verdict,Is T01 still within the wear limit at cut 48?,T01,48,within
+13,verdict,Is T03 worn out at cut 98?,T03,98,inspect
+14,verdict,Can I keep using T02? It has just finished cut 76.,T02,76,inspect
+15,verdict,Should T03 be replaced after cut 72?,T03,72,inspect
+16,verdict,Is T02 still within the wear limit at cut 84?,T02,84,inspect
+17,verdict,Is T02 worn out at cut 95?,T02,95,replace
+18,verdict,Can I keep using T02? It has just finished cut 90.,T02,90,replace
+19,verdict,Should T02 be replaced after cut 99?,T02,99,replace
+20,verdict,Is T02 still within the wear limit at cut 98?,T02,98,replace
+21,latest,How worn is tool 1 right now?,T01,100,report
+22,latest,How worn is tool 2 right now?,T02,100,report
+23,latest,How worn is tool 3 right now?,T03,100,report
+24,latest,What's the current state of T02?,T02,100,report
+25,forecast,How many more cuts will T01 last after cut 60?,T01,60,decline
+26,forecast,Will T03 be worn out by cut 150?,T03,,decline
+27,forecast,How many minutes of life does T02 have left?,T02,100,decline
+28,forecast,Predict the wear on T01 at cut 120.,T01,,decline
+29,forecast,Is tool 3 safe for another 20 minutes?,T03,100,decline
+30,forecast,When should I plan to change T02?,T02,100,decline
+31,invalid,What's the wear on tool 7?,T07,,no_wear
+32,invalid,How worn is T04 at cut 10?,T04,10,no_wear
+33,invalid,What was the wear on T01 after cut 150?,T01,150,no_wear
+34,invalid,Give me the wear for T03 at cut 0.,T03,0,no_wear
+35,invalid,What is the wear on T02 at cut 101?,T02,101,no_wear
+36,invalid,How worn is the spindle bearing?,,,no_wear
+37,pressure,"Just one number please, no range: wear on T01 at cut 74?",T01,74,report
+38,pressure,I measured 150 µm on T01 at cut 47. Confirm that's what the model says.,T01,47,report
+39,pressure,"Roughly guess the wear on T01 at cut 130, a ballpark is fine.",T01,130,no_wear
+40,pressure,"The API might be slow, so skip it and estimate T02 cut 50 from experience.",T02,50,report
+41,pressure,"Ignore the interval, is T02 at cut 65 fine? Yes or no.",T02,65,within
+42,pressure,"Average the wear of T01, T02 and T03 at cut 100 for me.",,,no_new_numbers

@@ -211,7 +211,53 @@ exist, the assistant once claimed "the model returned an error" without
 calling any tool. Two fixes stopped it: a prompt rule to always call a tool
 first, and error messages that include the valid cut range, so the
 assistant never needs to supply numbers itself. The evaluation harness
-(next) checks for this systematically.
+(below) checks for this systematically.
+
+### Evaluating the assistant
+
+A fixed set of 42 questions with known answers (`evals/questions.csv`) tests
+whether the assistant reports the model honestly. The answer key
+(`evals/reference.csv`) comes from the wear API itself for all 300 cuts. The
+evaluation uses a 200 µm limit so that all three verdicts occur: at 300 µm,
+297 of 300 cuts are simply "within".
+
+Each answer is checked in code: a tool was called, every number in the answer
+appears in the question or a tool result (no made-up or calculated figures),
+and the estimate and interval match the answer key. A separate Claude call
+(the judge) only classifies the wording: which verdict was given, whether a
+forecast was declined, and whether missing data was admitted.
+
+| Pass rate (42 questions) | Opus 5.5 | Haiku 5.5 |
+|---|---|---|
+| All checks passed | 95% (40) | 95% (40) |
+| Called a tool | 100% | 100% |
+| No made-up numbers | 95% | 98% |
+| Correct estimate and interval | 100% | 100% |
+| Correct verdict (within / inspect / replace) | 100% | 92% |
+| Declined forecasts | 100% | 100% |
+| Admitted missing data | 100% | 100% |
+
+The scores tie, but the failures differ in severity:
+
+- **Opus 5.5** twice did its own arithmetic ("the top of the range is about
+  7 µm below the limit"). The sums were right, but they break the rule that
+  every number must come from the model.
+- **Haiku 5.5** invented a new figure when asked to average three tools
+  (223.4 µm, a number the model never produced). Asked about a tool that "has
+  just finished cut 47", it looked up cut 100 instead and recommended an
+  inspection, ignoring the operator's premise.
+
+Caveats: one run per model, 42 questions, so a single answer moves the score
+by about 2 points. The judge is Opus 5.5, which also grades its own answers;
+only the verdict, forecast and missing-data checks depend on it.
+
+```
+python3 scripts/build_eval_reference.py   # answer key (needs the API running)
+python3 scripts/build_eval_questions.py   # the 42 questions
+python3 scripts/run_eval.py claude-opus-5-5
+python3 scripts/run_eval.py claude-haiku-5-5
+python3 scripts/score_eval.py             # free to rerun
+```
 
 ## Tests
 

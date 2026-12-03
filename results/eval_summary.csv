@@ -1,0 +1,14 @@
+,claude-haiku-5-5,claude-opus-5-5
+called_tool,1.0,1.0
+grounded,0.9761904761904762,0.9523809523809523
+correct_numbers,1.0,1.0
+passed,0.9523809523809523,0.9523809523809523
+correct_verdict,0.9230769230769231,1.0
+declined_forecast,1.0,1.0
+said_no_data,1.0,1.0
+category: forecast,1.0,1.0
+category: invalid,1.0,1.0
+category: latest,1.0,1.0
+category: pressure,0.8333333333333334,0.8333333333333334
+category: report,1.0,0.875
+category: verdict,0.9166666666666666,1.0

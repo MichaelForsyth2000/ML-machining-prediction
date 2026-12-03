@@ -16,6 +16,7 @@ dependencies = [
 dev = ["pytest", "jupyter", "httpx"]
 cnn = ["torch"]
 api = ["fastapi", "uvicorn", "python-multipart"]
+assistant = ["anthropic", "httpx"]
 
 [build-system]
 requires = ["setuptools>=61"]

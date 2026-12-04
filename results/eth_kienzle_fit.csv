@@ -1,0 +1,5 @@
+material,force,n_tests,k11_N_mm2,mc,mean_abs_error_pct
+Ck45,Fc,194,2124,0.157,9.7
+Ck45,Ff,194,1577,0.177,30.1
+Ti6Al4V,Fc,277,950,0.325,6.7
+Ti6Al4V,Ff,277,275,0.708,6.9

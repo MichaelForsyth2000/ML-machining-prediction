@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "jupyter", "httpx"]
+dev = ["pytest", "jupyter", "httpx", "pypdf"]
 cnn = ["torch"]
 api = ["fastapi", "uvicorn", "python-multipart"]
 assistant = ["anthropic", "httpx"]

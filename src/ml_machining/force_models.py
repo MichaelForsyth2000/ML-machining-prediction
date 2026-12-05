@@ -129,3 +129,36 @@ def few_test_predictions(train, test, residual_model, force):
         "Hybrid": kienzle_force(test["h_mm"], k11_h, mc_h) * correction_test,
     }
 
+
+# --- Conformal intervals from a handful of tests -------------------------------
+
+
+def conformal_interval(train, test, residual_model, force, coverage=0.9):
+    """Predictions with 90% intervals, sized from the training tests alone.
+
+    Each training test is left out in turn, the models are refitted on the
+    rest and the left-out test is predicted (leave-one-out). The errors, as
+    log(measured / predicted), show how far off each model is on a test it
+    has not seen. The interval is the prediction times exp(+/- q), where q
+    is the conformal quantile of those errors.
+
+    With n tests the quantile is the ceil((n + 1) * coverage)-th smallest
+    error. For 90% that needs at least 9 tests: with fewer, no finite
+    interval can promise 90%, and q is infinite.
+    """
+    n = len(train)
+    loo_errors = {model: [] for model in FEW_TEST_MODELS}
+    for i in range(n):
+        rest, left_out = train.drop(index=train.index[i]), train.iloc[[i]]
+        predicted = few_test_predictions(rest, left_out, residual_model, force)
+        measured = left_out[f"{force}_N_mm"].to_numpy()
+        for model in FEW_TEST_MODELS:
+            loo_errors[model].append(abs(np.log(measured / predicted[model]))[0])
+
+    rank = int(np.ceil((n + 1) * coverage))
+    predictions = few_test_predictions(train, test, residual_model, force)
+    intervals = {}
+    for model, center in predictions.items():
+        q = np.sort(loo_errors[model])[rank - 1] if rank <= n else np.inf
+        intervals[model] = (center, center * np.exp(-q), center * np.exp(q))
+    return intervals

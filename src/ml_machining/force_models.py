@@ -15,7 +15,7 @@ import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.model_selection import LeaveOneGroupOut
 
-from ml_machining.kienzle import kienzle_force
+from ml_machining.kienzle import fit_kienzle, kienzle_force
 from ml_machining.synthetic import CONDITION_FEATURES, MATERIAL_FEATURES
 
 # Which handbook constants go with which force
@@ -75,4 +75,57 @@ def percent_errors(predictions):
               for m in MODELS}
     table = pd.DataFrame(errors).assign(material=predictions["material"])
     return 100 * table.groupby("material")[MODELS].mean()
+
+
+
+# --- Using the synthetic residual model on a real material ---------------------
+
+FEW_TEST_MODELS = ["Kienzle", "Kienzle + speed", "Hybrid"]
+
+
+def fit_kienzle_constants(tests):
+    """Fit k11 and mc for both forces from a handful of measured tests."""
+    constants = {}
+    for force, (k11, mc) in KIENZLE_COLUMNS.items():
+        constants[k11], constants[mc] = fit_kienzle(tests["h_mm"], tests[f"{force}_N_mm"])
+    return constants
+
+
+def fit_speed_law(tests, force):
+    """Kienzle with a speed term: log F = a + b log h + c log vc, fitted by least squares."""
+    A = np.column_stack([np.ones(len(tests)), np.log(tests["h_mm"]), np.log(tests["vc_m_min"])])
+    coefs, *_ = np.linalg.lstsq(A, np.log(tests[f"{force}_N_mm"]), rcond=None)
+    return coefs
+
+
+def predict_speed_law(coefs, tests):
+    A = np.column_stack([np.ones(len(tests)), np.log(tests["h_mm"]), np.log(tests["vc_m_min"])])
+    return np.exp(A @ coefs)
+
+
+def few_test_predictions(train, test, residual_model, force):
+    """Predict `test` from only the measured tests in `train` (same material).
+
+    Kienzle:          k11 and mc fitted to the training tests.
+    Kienzle + speed:  the same plus a speed exponent (a simple physics upgrade).
+    Hybrid:           the residual model trained on synthetic materials supplies
+                      the shape of the correction (how force changes with speed
+                      and edge radius); Kienzle is then refitted to the training
+                      tests with that correction divided out, so the real data
+                      sets the overall level.
+    """
+    constants = fit_kienzle_constants(train)
+    train, test = train.assign(**constants), test.assign(**constants)
+    k11, mc = KIENZLE_COLUMNS[force]
+    measured = train[f"{force}_N_mm"]
+
+    correction_train = np.exp(residual_model.predict(features(train)))
+    correction_test = np.exp(residual_model.predict(features(test)))
+    k11_h, mc_h = fit_kienzle(train["h_mm"], measured / correction_train)
+
+    return {
+        "Kienzle": kienzle_force(test["h_mm"], constants[k11], constants[mc]),
+        "Kienzle + speed": predict_speed_law(fit_speed_law(train, force), test),
+        "Hybrid": kienzle_force(test["h_mm"], k11_h, mc_h) * correction_test,
+    }
 

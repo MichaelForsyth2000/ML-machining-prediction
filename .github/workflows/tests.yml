@@ -23,4 +23,6 @@ jobs:
 
       - name: Run tests
         run: python -m pytest
-        
+
+      - name: Run Part 2 demo
+        run: python scripts/demo_cutting_force.py

@@ -14,6 +14,9 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.model_selection import LeaveOneGroupOut
+from sklearn.neural_network import MLPRegressor
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from ml_machining.kienzle import fit_kienzle, kienzle_force
 from ml_machining.synthetic import CONDITION_FEATURES, MATERIAL_FEATURES
@@ -41,10 +44,27 @@ def make_tree():
     return HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, random_state=0)
 
 
-def fit_hybrid(tests, force):
+def make_ann():
+    """A small neural network (multilayer perceptron): two hidden layers of 64 neurons.
+
+    Unlike trees, a network needs its inputs on similar scales, so a
+    StandardScaler comes first. early_stopping holds back 10% of the training
+    data and stops when the error on it stops improving, to limit overfitting.
+    """
+    return make_pipeline(
+        StandardScaler(),
+        MLPRegressor(hidden_layer_sizes=(64, 64), alpha=1e-3, max_iter=2000,
+                     early_stopping=True, random_state=0),
+    )
+
+
+LEARNERS = {"trees": make_tree, "ANN": make_ann}
+
+
+def fit_hybrid(tests, force, learner="trees"):
     """Train the residual model: it learns log(measured / Kienzle)."""
     target = np.log(tests[f"{force}_N_mm"].to_numpy() / kienzle_baseline(tests, force))
-    return make_tree().fit(features(tests), target)
+    return LEARNERS[learner]().fit(features(tests), target)
 
 
 def predict_hybrid(model, tests, force):
@@ -52,7 +72,7 @@ def predict_hybrid(model, tests, force):
     return kienzle_baseline(tests, force) * np.exp(model.predict(features(tests)))
 
 
-def lomo_predictions(tests, force):
+def lomo_predictions(tests, force, learner="trees"):
     """Predictions of all three models for every test, each made with its material held out."""
     X = features(tests)
     y = tests[f"{force}_N_mm"].to_numpy()
@@ -62,9 +82,9 @@ def lomo_predictions(tests, force):
     out["Hybrid"] = np.nan
 
     for train, test in LeaveOneGroupOut().split(X, y, tests["material"]):
-        pure = make_tree().fit(X[train], np.log(y[train]))
+        pure = LEARNERS[learner]().fit(X[train], np.log(y[train]))
         out.loc[out.index[test], "Pure ML"] = np.exp(pure.predict(X[test]))
-        hybrid = fit_hybrid(tests.iloc[train], force)
+        hybrid = fit_hybrid(tests.iloc[train], force, learner)
         out.loc[out.index[test], "Hybrid"] = predict_hybrid(hybrid, tests.iloc[test], force)
     return out
 

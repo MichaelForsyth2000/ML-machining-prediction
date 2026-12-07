@@ -7,8 +7,9 @@ Machine learning for machining: tool wear and cutting force prediction.
 I built this to explore a question I kept running into: how well do ML
 models for machining hold up on a tool or material they haven't seen
 before? Most published results use random train/test splits, which I
-suspected were flattering. So in both parts I test on something genuinely
-new: an unseen tool in Part 1, an unseen material in Part 2.
+suspected were flattering. So throughout I test on something genuinely
+new: an unseen tool in Part 1, an unseen material in Part 2, and in Part 3,
+materials and cutting conditions deliberately outside the training data.
 
 ## Status
 
@@ -18,6 +19,9 @@ new: an unseen tool in Part 1, an unseen material in Part 2.
 - **Part 2, cutting force (complete):** physics-guided ML (Kienzle plus a
   learned correction) tested on unseen materials, then on real measured
   forces for titanium and steel.
+- **Part 3, extrapolation (complete):** how far outside their training data
+  the models can be trusted, using Oxley's machining theory to generate
+  forces for materials nobody has tested.
 - On top of Part 1: a FastAPI service with Docker, an LLM maintenance
   assistant that calls it, and an evaluation harness for the assistant.
 
@@ -48,6 +52,24 @@ new: an unseen tool in Part 1, an unseen material in Part 2.
    Ck45 steel it made things slightly worse, because built-up edge on the
    real steel doesn't behave the way my synthetic data assumed.
 
+**Part 3: extrapolation**
+
+7. **Which hybrid wins depends on what you extrapolate in.** For new
+   cutting conditions, physics plus a neural network stayed at 8.6% error
+   outside the training region, against 32% for trees, which stop changing
+   at the edge of their data. For new materials, every ML model degraded
+   at a similar rate except the pure neural network, which reached 300%.
+8. **A convex hull only works in a few dimensions.** In the 8-dimensional
+   material space, 1 of 48 test materials fell inside the training hull,
+   including ones right next to training materials. Distance from the
+   training data was the useful measure there; the hull was useful for the
+   2D map of feed and speed.
+9. **Fixed-width intervals become overconfident as you extrapolate.**
+   Intervals calibrated on a random split covered only 22 to 46% of the
+   furthest cases instead of 90%. Letting the width grow with distance
+   brought coverage back to 80 to 91%, and made intervals narrower close to
+   the training data.
+
 ## Scope
 
 This is a portfolio project that demonstrates methods. It isn't a
@@ -62,6 +84,10 @@ validated production tool.
   forces for Ti6Al4V and Ck45 steel (Klippel et al., 2024). The synthetic
   effects are my assumptions, so this shows the residual-learning approach
   works, not how accurate it would be across all real machining conditions.
+- Extrapolation (Part 3) is judged against Oxley's theory, not against
+  measurements. I checked Oxley against the real ETH forces first, so I
+  know where it can be trusted (cutting force at normal speeds) and where
+  it can't.
 
 ## Part 1 results: tool wear
 
@@ -253,6 +279,266 @@ overall error level, not physically validated. Material properties
 (conductivity and hardness) come from the paper's own measurements. One
 seed per model.
 
+## Part 3 results: extrapolation
+
+### Why this part
+
+Parts 1 and 2 test on a new tool or material, but one that is still
+broadly similar to the training data. In practice the question an engineer
+asks is "can I trust this model on a material or cut nobody has tried?". To
+test that properly I needed forces for materials well outside the training
+range, which no dataset has. So I used a physics model to generate them.
+
+### Oxley's theory, checked against real forces
+
+![Oxley vs the real ETH forces](figures/oxley_vs_eth.png)
+
+Oxley's predictive machining theory (with the Johnson-Cook extension by
+Lalwani et al., 2009) predicts cutting forces from first principles. It
+takes the material's Johnson-Cook constants (how its strength changes with
+strain, strain rate and temperature), its thermal properties and the
+cutting conditions, and solves for the chip geometry and temperatures where
+the stresses balance. It never sees a measured force.
+
+The ETH paper measured the Johnson-Cook constants for both its materials,
+so before trusting Oxley I compared it with every real test:
+
+| Median error of Oxley vs measured | Fc | Ff |
+|---|---|---|
+| Ti6Al4V, feed above 0.1 mm | −9% | −47% |
+| Ck45, feed above 0.1 mm, 60 m/min and faster | −7% | −15% |
+| Ck45, feed above 0.1 mm, below 60 m/min | +49% | +88% |
+
+Oxley gets titanium's cutting force right with no fitting at all. It misses
+about half of titanium's feed force because it assumes a perfectly sharp
+tool, and the real edges had a radius of about 38 µm (the ploughing force is
+missing). On Ck45 it's good at normal speeds and far too high at low speed,
+where built-up edge forms and Oxley is known to struggle with strongly
+work-hardening steels. For 25 Ck45 tests at the lowest feeds and speeds it
+found no solution at all. So I treat Oxley as a trustworthy stand-in for
+cutting force at normal speeds, and nothing more.
+
+### The set-up
+
+I generated 80 materials by spreading the Johnson-Cook constants and thermal
+properties around typical values, from ordinary to deliberately unusual,
+and computed Oxley's forces for 40 random cuts on each (about 3,150 cuts).
+I compared five models:
+
+- **Merchant:** a textbook shear-plane model using the material's
+  Johnson-Cook strength and a rough temperature estimate. Physics only.
+- **Trees** and **ANN:** pure ML, as in Part 2.
+- **Hybrid (trees)** and **Hybrid (ANN):** Merchant plus ML learning the
+  correction.
+
+Then two experiments: train on central materials and test on materials
+further and further away; and train on a central region of feeds and speeds
+and test on cuts outside it.
+
+### How I measured "how far outside"
+
+My first idea was a convex hull: the smallest convex shape around the
+training data, with inside meaning interpolation and outside meaning
+extrapolation. It works well in a few dimensions, but each material here is
+described by 8 numbers, and in 8 dimensions a hull around a few dozen points
+is almost empty. I checked this with random data: 30 training points, and
+new points drawn from the same distribution. The share of new points inside
+the hull was 68% in 2D, 31% in 4D and 0% in 8D. So in material space, every
+test material looks like extrapolation, even ones right next to a training
+material.
+
+So I used both measures where each makes sense:
+
+- **Materials (8 properties):** the distance to the nearest training
+  material, with each property scaled by its spread so that MPa and W/mK are
+  comparable. The hull is only reported as a label.
+- **Cutting conditions (feed and speed, thousands of cuts):** the convex
+  hull, which is meaningful in 2D, plus the same kind of distance.
+
+I left insert geometry out. Oxley models rake angle, but not the edge
+radius, and the Oxley check above showed that missing edge effects are
+exactly where it's wrong, so adding them would mean inventing physics.
+
+![Material space, A and B only](figures/extrapolation_material_space.png)
+
+This picture shows the trap. Looking only at the two strength constants,
+16 of the 48 test materials sit inside the training hull and look safe, yet
+some have large errors: they're unusual in a property the plot can't show.
+Using all 8 properties, only 1 is inside.
+
+### Results
+
+![Error vs distance from the training data](figures/extrapolation.png)
+
+**New materials** (median % error on Fc, by distance to the nearest
+training material):
+
+| Distance | 0 to 1.5 | 1.5 to 2.5 | 2.5 to 3.5 | over 3.5 |
+|---|---|---|---|---|
+| Merchant | 33 | 27 | 30 | 30 |
+| Trees | 4.4 | 5.5 | 8.7 | 25 |
+| ANN | 11 | 25 | 66 | 308 |
+| Hybrid (trees) | **2.5** | **4.1** | **7.6** | **25** |
+| Hybrid (ANN) | 6.1 | 7.2 | 15 | 36 |
+
+Every ML model gets steadily worse with distance; physics alone stays flat
+but is never good. The pure neural network extrapolates wildly, as in
+Part 2. Here the hybrid with trees is best, but only narrowly ahead of pure
+trees: Merchant's simple temperature estimate misses how differently
+unusual materials heat up, so the physics part doesn't carry as much of the
+extrapolation as I hoped.
+
+![Cutting conditions: training region and errors](figures/extrapolation_hull.png)
+
+**New cutting conditions** (median % error, cuts inside vs outside the
+training hull):
+
+| | Merchant | Trees | ANN | Hybrid (trees) | Hybrid (ANN) |
+|---|---|---|---|---|---|
+| Fc, inside | 22 | 3.4 | 5.7 | 2.5 | 3.6 |
+| Fc, outside | 27 | 32 | 81 | 18 | **8.6** |
+| Ff, inside | 41 | 5.1 | 7.6 | 5.0 | 3.9 |
+| Ff, outside | 59 | 34 | 68 | 40 | **11** |
+
+Here physics plus a neural network is the clear winner. The physics
+handles how force scales with feed and speed, and the network adds a smooth
+correction that carries on sensibly beyond the training data. Trees can't
+do that: they stop changing at the edge of what they've seen. The largest
+remaining errors are at very low speeds.
+
+### Do the intervals warn you?
+
+![Interval coverage and width vs distance](figures/extrapolation_intervals.png)
+
+I sized 90% conformal intervals for the best model in each experiment in
+three ways:
+
+- **Random:** calibrated on a random split of the training data, the usual
+  default.
+- **Grouped:** calibrated by holding out whole materials, or whole quarters
+  of the feed and speed region, as in Part 1's tool-based calibration.
+- **Distance:** grouped, but with a width that grows with distance from the
+  training data. How fast it grows is learned from the calibration errors.
+
+| Coverage of the furthest cases (target 90%) | Random | Grouped | Distance |
+|---|---|---|---|
+| New materials, Fc | 22% | 44% | **80%** |
+| New cutting conditions, Fc | 46% | 57% | **91%** |
+
+The random-split intervals still look tidy far from the data (about ±10 to
+14%) but miss most of the time. The distance-scaled ones widen to about ±45%
+there, which is the honest answer, and are narrower than the fixed ones
+close to the training data (about ±10%). For far-out materials the feed
+force still only reaches 70% coverage, so even this doesn't fully fix it.
+
+### Limitations
+
+The "truth" is Oxley, which is itself a simplified model, so these results
+show how the models extrapolate relative to Oxley, not to real cutting. The
+synthetic materials are random combinations of properties, some of which
+may not correspond to a real alloy. One random split of materials and one
+seed per model. The thermal softening exponent m for the two ETH materials
+comes from the literature, because the paper didn't measure it.
+
+## Design decisions
+
+The main choices I made, why, and what I decided against.
+
+### Across the project
+
+- **Test on something new, every time.** Leave-one-tool-out in Part 1,
+  leave-one-material-out in Part 2, deliberate extrapolation in Part 3. A
+  model is only useful if it works on the next tool or material, and random
+  splits hide exactly that.
+- **Intervals, not just predictions.** I used conformal prediction because
+  it wraps any model and promises coverage without assuming a distribution.
+  The promise only holds if calibration data looks like the test data, so I
+  always calibrate the same way I test (by tool, by material, by distance).
+- **Real, documented data where possible.** I rejected a large simulated
+  milling database and a force dataset without cutting conditions. Synthetic
+  data is only used where no real data could answer the question, and the
+  README says so each time.
+- **Data is downloaded, never committed.** The datasets aren't mine to
+  redistribute and are large. The tests run on small fake data generated on
+  the fly, so CI needs no downloads.
+
+### Part 1: tool wear
+
+- **Cut number as a baseline only, never as an input.** It has a 0.99 rank
+  correlation with wear, so as an input it would make every model look good
+  while saying nothing about what the sensors show. As a baseline it sets
+  the bar the sensor models have to beat.
+- **Hand-crafted features first, then a CNN.** 98 time and frequency
+  features are interpretable and standard in condition monitoring. The CNN
+  on raw signals checks whether the features were the limitation. It
+  wasn't: the CNN showed the same 10-cut shifts.
+- **Ridge and random forest.** With 300 cuts, a simple linear and a simple
+  non-linear model are the right baselines. Anything bigger would overfit.
+- **Random windows for the CNN.** Training on random 4,096-sample windows
+  turns 200 training cuts into many examples; predicting the mean of 8
+  windows steadies the output.
+- **Causal smoothing.** Wear can only increase, so I tried a running
+  monotonic smoother. It only uses past cuts, so it could run live.
+
+### Wear API and assistant
+
+- **Serve Ridge, not the forest or CNN.** Its accuracy on unseen tools was
+  similar, and it's small, fast and needs no GPU. The ±41.8 µm interval comes
+  from leave-one-tool-out errors.
+- **FastAPI and Docker.** Standard tools, automatic interactive docs, and
+  the same result on any machine.
+- **The LLM never produces numbers.** It calls the API and reports what
+  comes back. It declines forecasts, because the model estimates current
+  wear only and knows nothing about time.
+- **Code checks the numbers; an LLM judge only checks the wording.** Number
+  checks are exact and free in code. Only "which verdict was given?" needs a
+  judge. I used a 200 µm limit in the evaluation so that all three verdicts
+  actually occur.
+
+### Part 2: cutting force
+
+- **Kienzle as the physics.** It's the industry-standard force model: two
+  constants per material, and it scales sensibly with chip thickness.
+- **Learn the correction, in log space.** The ML predicts
+  log(measured / Kienzle), so it only learns what Kienzle misses, and
+  corrections are multiplicative ("10% low at high speed") rather than
+  fixed amounts in newtons.
+- **Synthetic materials for the leave-one-material-out test.** Two real
+  materials can't test generalisation to a third. I tuned the synthetic
+  effects so Kienzle misses them by about as much as it misses the real
+  data, and say clearly that they're assumptions.
+- **ETH data for the real check.** It has hundreds of tests per material,
+  documented conditions, measured edge radii and measured material
+  constants, under an open licence.
+- **Refit Kienzle on the real tests.** The synthetic data supplies the
+  shape of the correction; a few real tests set the level. Applying the
+  synthetic correction directly gave 13 to 106% errors.
+- **A fair physics competitor.** I added Kienzle with a speed term, so the
+  hybrid had to beat improved physics, not just the basic formula.
+- **Trees, then a neural network.** Trees were the default for mixed inputs
+  and small data. I tested a network to see whether the choice mattered;
+  alone it was much worse, inside the hybrid it was similar.
+- **No interval with fewer than 9 tests.** A 90% conformal interval needs
+  at least 9 calibration points, so the code returns an infinite interval
+  rather than a falsely confident one.
+
+### Part 3: extrapolation
+
+- **Oxley as the truth, checked first.** It's the only way to get forces for
+  materials nobody has tested. Checking it against real forces first showed
+  where its results mean something.
+- **Merchant as the hybrid's physics, not Oxley.** If the hybrid's physics
+  were the same model as the truth, the ML would have nothing to learn.
+  Merchant is simpler and different, like real physics compared with a real
+  process.
+- **Distance for materials, convex hull for cutting conditions.** The hull
+  is empty in 8 dimensions but meaningful in 2 (see above).
+- **No insert geometry.** Oxley has no edge radius, and inventing one would
+  test my assumptions, not the models.
+- **Intervals that widen with distance.** A fixed width is calibrated for
+  the average case. Scaling it by distance from the training data is a
+  simple, transparent fix that I could check directly.
+
 ## Try it
 
 Part 2 runs in one command with no download (about 20 seconds):
@@ -308,8 +594,6 @@ synthetic correction only helps where its assumptions fit.
 
 ## Planned
 
-- Part 3: extrapolation to materials outside the training range, using
-  Johnson-Cook material parameters
 - A friendlier web page for the wear API
 - A written technical report covering all parts
 
@@ -380,6 +664,16 @@ python3 scripts/run_force_lomo.py       # leave-one-material-out (~1 min)
 python3 scripts/compare_learners.py     # trees vs neural network (~3 min)
 python3 scripts/run_eth_few_tests.py    # real data, few tests
 python3 scripts/run_eth_intervals.py    # conformal intervals (~1 min)
+```
+
+Part 3 (Oxley's check needs the ETH data; the rest doesn't):
+
+```
+python3 scripts/validate_oxley.py              # Oxley vs real ETH forces
+python3 scripts/make_jc_forces.py              # 80 materials (~2 min)
+python3 scripts/run_extrapolation.py           # new materials and conditions
+python3 scripts/plot_material_space.py
+python3 scripts/run_extrapolation_intervals.py # intervals out of distribution
 ```
 
 The notebook in `notebooks/` reads only the committed `results/` and
@@ -503,8 +797,8 @@ python3 -m pytest
 ```
 
 The tests run on small fake data generated on the fly (a tiny dataset with
-the same file layout as HMoTP, and a few synthetic materials for Part 2), so
-they need no real data. GitHub Actions runs them, plus the Part 2 demo, on
+the same file layout as HMoTP, a few synthetic materials for Part 2, and
+quick Oxley checks for Part 3), so they need no real data. GitHub Actions runs them, plus the Part 2 demo, on
 every push with Python 3.10 and 3.14.
 
 ## Licence

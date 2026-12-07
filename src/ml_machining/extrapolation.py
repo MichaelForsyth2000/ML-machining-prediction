@@ -19,6 +19,7 @@ Two ways to say how far a test material is from the training materials:
 import numpy as np
 import pandas as pd
 from scipy.optimize import linprog
+from sklearn.model_selection import GroupKFold, KFold
 
 from ml_machining.force_models import LEARNERS
 from ml_machining.oxley import oxley_forces
@@ -182,21 +183,27 @@ def features(tests):
     return X.to_numpy()
 
 
+def predict(model, train, test, force):
+    """Fit one model on `train` and predict `force` for `test`."""
+    if model == "Merchant":
+        return merchant_forces(test)[force]
+    learner = "ANN" if "ANN" in model else "trees"
+    y = train[f"{force}_N_mm"].to_numpy()
+    if model.startswith("Hybrid"):
+        prior_train, prior_test = merchant_forces(train)[force], merchant_forces(test)[force]
+        fitted = LEARNERS[learner]().fit(features(train), np.log(y / prior_train))
+        return prior_test * np.exp(fitted.predict(features(test)))
+    fitted = LEARNERS[learner]().fit(features(train), np.log(y))
+    return np.exp(fitted.predict(features(test)))
+
+
 def extrapolation_predictions(train, test):
     """Train every model on `train`, predict `test`. Returns one row per test cut."""
-    X_train, X_test = features(train), features(test)
-    prior_train, prior_test = merchant_forces(train), merchant_forces(test)
     out = test[["material", "h_mm", "vc_m_min"]].copy()
     for force in FORCES:
-        y = train[f"{force}_N_mm"].to_numpy()
         out[f"{force}_measured"] = test[f"{force}_N_mm"].to_numpy()
-        out[f"{force}_Merchant"] = prior_test[force]
-        for learner, label in [("trees", "Trees"), ("ANN", "ANN")]:
-            pure = LEARNERS[learner]().fit(X_train, np.log(y))
-            out[f"{force}_{label}"] = np.exp(pure.predict(X_test))
-            hybrid = LEARNERS[learner]().fit(X_train, np.log(y / prior_train[force]))
-            out[f"{force}_Hybrid ({label.lower() if label == 'Trees' else label})"] = (
-                prior_test[force] * np.exp(hybrid.predict(X_test)))
+        for model in MODELS:
+            out[f"{force}_{model}"] = predict(model, train, test, force)
     return out
 
 
@@ -262,3 +269,116 @@ def condition_experiment(tests, materials, seed=0):
             predictions[f"{force}_{model}_error_pct"] = 100 * (
                 predictions[f"{force}_{model}"] / predictions[f"{force}_measured"] - 1).abs()
     return predictions, train
+
+
+# --- Do the intervals warn you when you extrapolate? ---------------------------
+#
+# Each interval is prediction x exp(+/- width), sized from calibration errors
+# on the training data (as in Part 1). Three ways to calibrate:
+#
+# - random:    5-fold split of the training cuts. The calibration cuts have
+#              close neighbours in training, so this sizes intervals for
+#              interpolation only.
+# - grouped:   calibration data held out in groups (whole materials, or whole
+#              regions of feed and speed), so calibration errors include some
+#              extrapolation. One fixed width everywhere.
+# - distance:  grouped, but the width grows with distance from the training
+#              data: width = q * (1 + gamma * distance), with gamma fitted on the
+#              calibration errors. A normalised conformal score.
+
+COVERAGE = 0.9
+CALIBRATIONS = ["random", "grouped", "distance"]
+
+
+def conformal_quantile(scores, coverage=COVERAGE):
+    scores = np.sort(np.asarray(scores))
+    rank = min(int(np.ceil((len(scores) + 1) * coverage)), len(scores))
+    return scores[rank - 1]
+
+
+def _calibration_errors(model, train, force, folds, distance_fn):
+    """Out-of-fold |log(measured / predicted)| and each point's distance to its fold's training data."""
+    errors, distances = np.zeros(len(train)), np.zeros(len(train))
+    for fit_idx, cal_idx in folds:
+        fit, cal = train.iloc[fit_idx], train.iloc[cal_idx]
+        predicted = predict(model, fit, cal, force)
+        errors[cal_idx] = np.abs(np.log(cal[f"{force}_N_mm"].to_numpy() / predicted))
+        distances[cal_idx] = distance_fn(cal, fit)
+    return errors, distances
+
+
+def interval_widths(model, train, force, grouped_folds, distance_fn, test_distance):
+    """Log half-width of the 90% interval for each test point, for each calibration."""
+    random_folds = list(KFold(5, shuffle=True, random_state=0).split(train))
+    random_errors, _ = _calibration_errors(model, train, force, random_folds, distance_fn)
+    errors, distances = _calibration_errors(model, train, force, grouped_folds, distance_fn)
+
+    slope, intercept = np.polyfit(distances, errors, 1)
+    gamma = max(slope / intercept, 0.0) if intercept > 0 else 0.0
+    q_distance = conformal_quantile(errors / (1 + gamma * distances))
+    n = len(test_distance)
+    return {
+        "random": np.full(n, conformal_quantile(random_errors)),
+        "grouped": np.full(n, conformal_quantile(errors)),
+        "distance": q_distance * (1 + gamma * np.asarray(test_distance)),
+    }
+
+
+def material_distance_fn(cuts, fit):
+    """Per cut: distance from its material to the nearest material in `fit`."""
+    m_cuts = cuts.drop_duplicates("material")
+    m_fit = fit.drop_duplicates("material")
+    d = dict(zip(m_cuts["material"], nearest_distance(m_cuts, m_fit)))
+    return cuts["material"].map(d).to_numpy()
+
+
+def interval_experiment(tests, materials, material_model="Hybrid (trees)",
+                        condition_model="Hybrid (ANN)"):
+    """Coverage and width of 90% intervals on the extrapolation test sets.
+    One row per test cut, force and calibration."""
+    rows = []
+    train_m, test_m = split_materials(materials)
+
+    # 1. New materials: calibrate by holding out whole training materials
+    train = tests[tests["material"].isin(train_m["material"])].reset_index(drop=True)
+    test = tests[tests["material"].isin(test_m["material"])].reset_index(drop=True)
+    folds = list(GroupKFold(5).split(train, groups=train["material"]))
+    test_distance = material_distance_fn(test, train)
+    for force in FORCES:
+        predicted = predict(material_model, train, test, force)
+        widths = interval_widths(material_model, train, force, folds,
+                                 material_distance_fn, test_distance)
+        rows.append(_coverage_rows("materials", material_model, force, test,
+                                   predicted, widths, test_distance))
+
+    # 2. New cutting conditions: calibrate by holding out quarters of the training box
+    cuts = tests[tests["material"].isin(train_m["material"])].reset_index(drop=True)
+    in_box = (cuts["h_mm"].between(*TRAIN_FEED_MM)
+              & cuts["vc_m_min"].between(*TRAIN_SPEED_M_MIN))
+    held_back = in_box & (np.random.default_rng(0).random(len(cuts)) < 0.2)
+    train, test = cuts[in_box & ~held_back].reset_index(drop=True), cuts[~in_box | held_back].reset_index(drop=True)
+    log_h, log_v = np.log(train["h_mm"]), np.log(train["vc_m_min"])
+    quarter = 2 * (log_h > log_h.median()).to_numpy() + (log_v > log_v.median()).to_numpy()
+    folds = list(GroupKFold(4).split(train, groups=quarter))
+    test_distance = condition_distance(test, train)
+    for force in FORCES:
+        predicted = predict(condition_model, train, test, force)
+        widths = interval_widths(condition_model, train, force, folds,
+                                 condition_distance, test_distance)
+        rows.append(_coverage_rows("conditions", condition_model, force, test,
+                                   predicted, widths, test_distance))
+    return pd.concat(rows, ignore_index=True)
+
+
+def _coverage_rows(experiment, model, force, test, predicted, widths, distance):
+    measured = test[f"{force}_N_mm"].to_numpy()
+    error = np.abs(np.log(measured / predicted))
+    frames = []
+    for calibration, width in widths.items():
+        frames.append(pd.DataFrame({
+            "experiment": experiment, "model": model, "force": force,
+            "calibration": calibration, "material": test["material"].to_numpy(),
+            "distance": distance, "covered": error <= width,
+            "half_width_pct": 100 * (np.exp(width) - 1),
+        }))
+    return pd.concat(frames, ignore_index=True)

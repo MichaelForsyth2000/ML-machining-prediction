@@ -4,7 +4,8 @@
 
 This is the full write-up behind the
 [ML-machining-prediction](https://github.com/MichaelForsyth2000/ML-machining-prediction)
-repository. The [README](../README.md) is the short version. This report has
+repository. The [README](../README.md) is the short version, and the wear
+model can be tried in your browser on the [live wear check page](https://michaelforsyth2000.github.io/ML-machining-prediction/wear-check/). This report has
 every result, the reasoning behind each decision, what went wrong along the
 way, and the references.
 
@@ -216,6 +217,22 @@ rather than giving a false "fine". The page calls the same `/predict`
 endpoint as the assistant, and it's plain HTML and JavaScript inside the
 Python package, so it needs no extra libraries and works offline and in
 Docker. Developers can use the interactive docs at `/docs`.
+
+### A free public version
+
+To let anyone try it without installing anything, I also publish the page
+on GitHub Pages: [live wear check page](https://michaelforsyth2000.github.io/ML-machining-prediction/wear-check/). A free static host can't
+run Python, so `scripts/build_web_demo.py` builds a version of the same page
+that does the work in the browser: a JavaScript port of the 98 features
+(including Welch's method, matching SciPy's windowing, overlap and
+detrending) and the Ridge model exported as plain numbers. A test checks
+that the JavaScript gives the same features and the same prediction as the
+Python API, and another fails if the published page is out of date with the
+model. On three real cuts the two match to the last digit (31.9, 133.2 and
+258.5 µm). As a bonus, the visitor's file never leaves their computer.
+
+I first tried Hugging Face Spaces, but hosting a Docker app there now needs
+a paid plan, and a static page needs no server at all.
 
 ### Model card: tool wear model
 
@@ -650,6 +667,9 @@ The main choices I made, why, and what I decided against.
   offline and in Docker with nothing extra to install. It calls the same
   `/predict` endpoint as everything else, and the verdict compares the whole
   interval with the limit, not just the estimate.
+- **A static, in-browser copy for the public demo.** Free to host forever,
+  nothing to keep running, and no uploaded data to look after. The cost is a
+  second implementation of the features, so a test pins it to the Python.
 - **The LLM never produces numbers.** It calls the API and reports what
   comes back. It declines forecasts, because the model estimates current
   wear only and knows nothing about time.
@@ -800,8 +820,8 @@ judge (Opus 5.5) also grades its own answers on the wording checks.
 - Add edge radius to the Part 3 physics (a ploughing term) and check it
   against the measured ETH edge radii.
 - Several seeds and splits for every result, with spread reported.
-- Host the wear page publicly (the assistant stays local, because it needs
-  an API key).
+- Host the full API (not just the page) so other programs can call it; the
+  assistant stays local, because it needs an API key.
 
 
 ## 13. Data and reproducing the results

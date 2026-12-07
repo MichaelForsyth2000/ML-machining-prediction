@@ -5,6 +5,9 @@
 Machine learning for machining (tool wear and cutting force), tested on
 tools, materials and cutting conditions the models haven't seen.
 
+**Try it:** [live wear check page](https://michaelforsyth2000.github.io/ML-machining-prediction/wear-check/). Upload one cut's signals and
+see the estimated tool wear, with nothing to install.
+
 **Full write-up:** [docs/report.md](docs/report.md) has every result, the
 reasoning behind each decision, what went wrong, and the references.
 
@@ -73,12 +76,19 @@ inside / outside the training region):
 
 ## Wear check page
 
+**[Open the live page](https://michaelforsyth2000.github.io/ML-machining-prediction/wear-check/)**
+
 ![The upload page showing T02 cut 100](figures/api_page.png)
 
 Upload one cut's signals and get the estimated flank wear, its 90%
 interval and a verdict: within the limit, inspect, or replace. Here the
 estimate is 258.5 µm but the interval reaches just past the 300 µm limit, so
 the page says to inspect rather than giving a false all-clear.
+
+The live version runs entirely in your browser: a JavaScript copy of the
+feature code and the model's coefficients, tested to give exactly the same
+answers as the Python API. Your file is never uploaded. A sample cut can be
+downloaded from the dataset authors' Google Drive (linked on the page).
 
 ## Quick start
 

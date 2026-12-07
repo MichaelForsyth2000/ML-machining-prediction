@@ -45,3 +45,10 @@ def test_too_few_samples_is_rejected():
     assert response.status_code == 422
 
     
+
+def test_home_page_is_served():
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert "Tool wear check" in response.text
+    assert "/predict" in response.text

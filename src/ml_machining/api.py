@@ -6,10 +6,12 @@ import joblib
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from ml_machining.data import REPO_ROOT
 from ml_machining.features import cut_features
+from .web_page import PAGE_HTML
 
 MODEL_PATH = REPO_ROOT / "models" / "wear_model.joblib"
 CHANNELS = ["F_x", "F_y", "F_z", "M_z", "A_x", "A_y", "A_z"]
@@ -27,6 +29,12 @@ class WearPrediction(BaseModel):
 
 bundle = joblib.load(MODEL_PATH)
 app = FastAPI(title="Tool wear API", version="0.1.0")
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def home():
+    """A simple upload page for people; programs use /predict directly."""
+    return PAGE_HTML
 
 
 @app.get("/health")

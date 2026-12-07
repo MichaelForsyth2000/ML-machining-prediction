@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tool wear check</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1c2430; --muted: #5d6b7c;
+    --line: #d9dee5; --accent: #2563eb; --band: #93c5fd;
+    --ok: #15803d; --ok-bg: #dcfce7; --warn: #b45309; --warn-bg: #fef3c7;
+    --bad: #b91c1c; --bad-bg: #fee2e2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11161d; --card: #1a212b; --text: #e6ebf1; --muted: #9aa7b6;
+      --line: #2c3644; --accent: #60a5fa; --band: #1e3a8a;
+      --ok: #4ade80; --ok-bg: #14301f; --warn: #fbbf24; --warn-bg: #3a2c0b;
+      --bad: #f87171; --bad-bg: #3b1515;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 16px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 24px; }
+  .card { background: var(--card); border: 1px solid var(--line);
+          border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+  #drop { border: 2px dashed var(--line); border-radius: 10px; padding: 28px;
+          text-align: center; cursor: pointer; transition: border-color .15s; }
+  #drop.over, #drop:hover { border-color: var(--accent); }
+  #drop strong { color: var(--accent); }
+  #file { display: none; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+  label.limit { color: var(--muted); font-size: .95rem; }
+  input[type=number] { width: 90px; padding: 6px 8px; border-radius: 6px;
+                       border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+           padding: 10px 18px; font-size: 1rem; cursor: pointer; margin-left: auto; }
+  button:disabled { opacity: .5; cursor: default; }
+  .hidden { display: none; }
+  .big { font-size: 2.6rem; font-weight: 700; line-height: 1.1; }
+  .big small { font-size: 1rem; font-weight: 400; color: var(--muted); }
+  .range { color: var(--muted); margin-top: 2px; }
+  .verdict { display: inline-block; padding: 6px 12px; border-radius: 999px;
+             font-weight: 600; margin: 16px 0 6px; }
+  .verdict.ok { color: var(--ok); background: var(--ok-bg); }
+  .verdict.warn { color: var(--warn); background: var(--warn-bg); }
+  .verdict.bad { color: var(--bad); background: var(--bad-bg); }
+  .gauge { margin: 22px 0 4px; }
+  .gauge svg { width: 100%; height: 70px; display: block; overflow: visible; }
+  .note, .footer { color: var(--muted); font-size: .9rem; }
+  .error { color: var(--bad); }
+  .sample { margin: 12px 0 0; }
+  code { font-size: .85em; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tool wear check</h1>
+  <p class="lead">Upload the signals from one cut to estimate the end mill's current
+  flank wear, with a 90% interval.</p>
+
+  <div class="card">
+    <div id="drop" tabindex="0" role="button" aria-label="Choose a CSV file">
+      <div id="drop-text"><strong>Choose a CSV file</strong> or drag it here</div>
+      <div class="note">Columns F_x, F_y, F_z, M_z, A_x, A_y, A_z, at least 1,024 rows</div>
+    </div>
+    <p class="note sample">No file to hand? Download a real cut from the
+    <a href="https://drive.google.com/drive/folders/1eBhTSXMd8jVITfQoJifC50fE_NIFqb89"
+    target="_blank" rel="noopener">HMoTP dataset authors' Google Drive</a>:
+    for example <code>CuttingSignalsT02/T02_100.csv</code> (a worn tool, about 2 MB)
+    or <code>CuttingSignalsT01/T01_010.csv</code> (a nearly new one).</p>
+    <input id="file" type="file" accept=".csv,text/csv">
+    <div class="row">
+      <label class="limit" for="limit">Wear limit (µm)</label>
+      <input id="limit" type="number" value="300" min="1" step="10">
+      <button id="go" disabled>Estimate wear</button>
+    </div>
+  </div>
+
+  <div id="result" class="card hidden" aria-live="polite">
+    <div class="big"><span id="wear"></span> <small>µm estimated flank wear</small></div>
+    <div class="range">90% interval: <span id="low"></span> to <span id="high"></span> µm</div>
+    <div class="gauge"><svg id="gauge" role="img" aria-label="Wear gauge"></svg></div>
+    <div id="verdict" class="verdict"></div>
+    <div id="explain"></div>
+    <p id="note" class="note"></p>
+  </div>
+
+  <div id="error" class="card error hidden" role="alert"></div>
+
+  <p class="footer">This is an estimate of current wear for one cut, not a forecast. The model
+  was calibrated on 3 tools from one published milling study, so on other machines,
+  sensors or materials it needs recalibrating first. Your file is processed in your browser and never uploaded. To run it as
+  an API, see the repo. Code, method and full report on
+  <a href="https://github.com/MichaelForsyth2000/ML-machining-prediction" target="_blank" rel="noopener">GitHub</a>.
+  Data: Wang et al., <i>Robotics and Computer-Integrated Manufacturing</i> 88 (2024) 102723.</p>
+</main>
+
+<script>
+const MODEL = {"columns": ["F_x_mean", "F_x_std", "F_x_rms", "F_x_peak", "F_x_p2p", "F_x_crest", "F_x_skew", "F_x_kurtosis", "F_x_centroid", "F_x_dominant_freq", "F_x_band1", "F_x_band2", "F_x_band3", "F_x_band4", "F_y_mean", "F_y_std", "F_y_rms", "F_y_peak", "F_y_p2p", "F_y_crest", "F_y_skew", "F_y_kurtosis", "F_y_centroid", "F_y_dominant_freq", "F_y_band1", "F_y_band2", "F_y_band3", "F_y_band4", "F_z_mean", "F_z_std", "F_z_rms", "F_z_peak", "F_z_p2p", "F_z_crest", "F_z_skew", "F_z_kurtosis", "F_z_centroid", "F_z_dominant_freq", "F_z_band1", "F_z_band2", "F_z_band3", "F_z_band4", "M_z_mean", "M_z_std", "M_z_rms", "M_z_peak", "M_z_p2p", "M_z_crest", "M_z_skew", "M_z_kurtosis", "M_z_centroid", "M_z_dominant_freq", "M_z_band1", "M_z_band2", "M_z_band3", "M_z_band4", "A_x_mean", "A_x_std", "A_x_rms", "A_x_peak", "A_x_p2p", "A_x_crest", "A_x_skew", "A_x_kurtosis", "A_x_centroid", "A_x_dominant_freq", "A_x_band1", "A_x_band2", "A_x_band3", "A_x_band4", "A_y_mean", "A_y_std", "A_y_rms", "A_y_peak", "A_y_p2p", "A_y_crest", "A_y_skew", "A_y_kurtosis", "A_y_centroid", "A_y_dominant_freq", "A_y_band1", "A_y_band2", "A_y_band3", "A_y_band4", "A_z_mean", "A_z_std", "A_z_rms", "A_z_peak", "A_z_p2p", "A_z_crest", "A_z_skew", "A_z_kurtosis", "A_z_centroid", "A_z_dominant_freq", "A_z_band1", "A_z_band2", "A_z_band3", "A_z_band4"], "mean": [-0.44096531639882497, 215.81873490418982, 215.82680029449543, 808.6121776333334, 1584.8607179333333, 3.757421987425812, -0.09458504603408531, 2.862004479830894, 0.1223002292486467, 0.11313802083333334, 0.23208612807317255, 0.2113309505226559, 0.542226971791719, 0.01435594961226347, 1.9588969237163776, 90.75675650647885, 90.8332162761674, 400.66807586666664, 770.9441505333333, 4.5194702998214, -0.039894484059601255, 0.4334487215270455, 0.20416210825109446, 0.21451497395833333, 0.017818373847994815, 0.015064685746724956, 0.89115086388018, 0.07596607652393611, 2.58280494311438, 12.63081956743269, 13.3847017548126, 93.40144605, 119.79417209333333, 7.011716147108221, 1.9170764280118961, 5.794072183934602, 0.10713414512219648, 0.05748046875, 0.1393956418014792, 0.41216469904596037, 0.4042159681923086, 0.04422369094043124, 0.2062638091105278, 0.36895273093294706, 0.42455941252495727, 2.082498254666667, 2.3019801254, 4.984603435061557, 1.69086937512973, 1.720541329696952, 0.09869730879949569, 0.0537109375, 0.008447942866519616, 0.48012227428227866, 0.4862861513989577, 0.025143631422202883, -0.029789656730831324, 14.260602315211873, 14.260656875205893, 66.32262442666666, 125.39704147000002, 4.5950487324669425, -0.04189476095405685, 0.722383500822996, 0.2621176926792449, 0.18931640625, 0.0006842108521686822, 0.013779884539799146, 0.5126908790008645, 0.47278943342780244, -9.06549497686718, 136.7869971037045, 137.19494848558034, 655.34078563, 1234.9949100766664, 4.7826596689702185, -0.005527550326667122, 0.7305303703607848, 0.29847194440163566, 0.26513671875, 0.006471150623959248, 0.004344593275597271, 0.3743115439313826, 0.6147806958671932, -0.2720973094943908, 18.86822458949015, 18.8704461352942, 75.47758541, 137.17560652, 4.054129976674693, -0.5253913724472348, 0.8290910866937442, 0.19222311447228696, 0.1476953125, 0.00016613930945255827, 0.036808954805300484, 0.7391098696204647, 0.22389700375713717], "scale": [1.8301472742956792, 21.441704717002565, 21.4431621015172, 71.69423980589086, 135.3578479065512, 0.2341200376568004, 0.045795037780364305, 0.3938395457980199, 0.018003444708601515, 0.0667978636115113, 0.07662857429965193, 0.03840568287091133, 0.10276049047650469, 0.012369862007859037, 3.11020234512799, 17.649790107838307, 17.639200637767665, 58.172854571130856, 103.9143326409777, 0.828854185408451, 0.0674160558685465, 0.5583141703383654, 0.010927763557069588, 0.03335448214055919, 0.025055367705473633, 0.009703701884192823, 0.052162624220678494, 0.034803436325861935, 4.040979831813117, 3.878241193336405, 4.2928447454741345, 33.62658577186401, 33.08673871080359, 1.5433595101695408, 0.699126151450009, 2.6830518842788287, 0.011065382149470851, 0.026426685860040176, 0.06787809599549577, 0.07171071685725226, 0.06774706243095371, 0.022184569661694388, 0.06897859051584573, 0.050754802080828346, 0.07585695572552179, 0.3049249559449161, 0.3133287537880634, 0.7563167492775866, 0.10436909453707667, 0.370090500072409, 0.003091150515110156, 1.0, 0.004861559979112442, 0.027928196171836582, 0.029213354441905957, 0.01466231431556529, 0.023368635444877217, 3.5306335276757563, 3.5306161648907546, 21.813485975512368, 42.038895119307085, 0.5839779460716611, 0.2256834798979075, 0.44706637483902995, 0.04211461310444435, 0.06599882001496324, 0.0009137029151561136, 0.02809564776983006, 0.16009957669084268, 0.16731374634701246, 5.347672312377148, 28.327416917805476, 28.309928192405575, 152.7809939139355, 290.89736937063884, 0.5626543976982409, 0.1654152342228065, 0.5290698281281719, 0.03780373780129194, 0.09371952833238506, 0.013183849541377244, 0.004079281913751373, 0.16867131379225064, 0.16656175358326433, 0.07169484351622271, 5.556176775411984, 5.555757308454841, 21.082817800908707, 41.12267093279569, 0.6412116902802019, 0.30312160345468236, 0.6182642908802927, 0.03250739915005687, 0.05317322939047288, 0.00027050607709101917, 0.029754556323930252, 0.15458467389082298, 0.158990805554914], "coef": [3.0884246408206857, 2.977987638003829, 3.142587269474683, -7.677335158346156, -11.232218302212878, 12.763098050098689, 1.4353877552720204, -14.415365005015362, 1.5738397187004833, -1.5625629935866425, 7.483552774017882, 2.426328413465396, -6.345091795262033, -1.1814225906794014, 10.224671689095764, 3.2193500340430625, 4.1259629815585495, 1.8339110453442522, -6.628520926606642, 4.65696856658838, 0.04216811418496659, -2.176828852148932, 8.734310159751354, -1.3190408885745821, 9.20585435981622, 3.6539726705617137, -2.313310553911, -4.1790350086843615, 4.8846608922018016, 11.93425991470375, -2.6118202283949663, -5.17623421798643, 0.10810929722948572, 2.4329323537843295, -12.251426083504274, 3.449379185840377, -1.607367727525015, 1.5594231696331968, -1.11313915740969, -0.0999039983390156, 1.2170232273090886, 0.01227001255213016, -21.047975861595173, 33.93170205099432, 18.949669233301755, 8.006573838652743, -5.915346653111824, -3.2609698684470727, -15.944828358439901, 3.9659142899130564, 7.32209730089196, 0.0, -7.250443854986461, 10.449740001781633, -0.013118505300157847, -17.47409588570489, 2.463482369202694, 3.7421373868155565, 3.7447782163703773, 5.379440261951602, -5.686542585175043, -1.3136537761629037, 2.6887834721938764, 7.493465182182511, -3.044073409159814, -0.13108603037826258, 1.4422617943018718, 4.846938556196735, 4.852662788526458, -5.434218515991863, -1.6646385268955053, 0.21009817933677474, 0.7151288543277988, -8.402077334081497, 4.65233251229077, 2.994771788223651, 3.2115353181808506, -3.512283401442675, -0.6629633255630861, -0.2965384642074184, -0.6431180785441865, 3.3758308890852162, -11.041281490268569, 11.179281878265897, 4.023431077884248, 3.831593483988809, 3.820514581463949, -1.2666504755066033, -2.3745926165597564, 2.06609852058144, 4.306447346615352, 5.7825640341152855, -5.611177472444438, -1.574574472096975, -3.800352205718587, 4.140520328298261, -4.244344480919134, 3.3711564117736867], "intercept": 115.12847020833338, "q": 41.81512042506279, "alpha": 0.1};
+const CHANNELS = ["F_x", "F_y", "F_z", "M_z", "A_x", "A_y", "A_z"];
+const MIN_SAMPLES = 1024;
+const BANDS = [[0.0, 0.05], [0.05, 0.1], [0.1, 0.25], [0.25, 0.5]];
+const NOTE = "Estimate of current flank wear for this cut. Calibrated on 3 tools; not a forecast.";
+
+function mean(x) { let s = 0; for (const v of x) s += v; return s / x.length; }
+
+function timeFeatures(x) {
+  const n = x.length, m = mean(x);
+  let s2 = 0, s3 = 0, s4 = 0, sq = 0, peak = 0, lo = Infinity, hi = -Infinity;
+  for (const v of x) {
+    const d = v - m;
+    s2 += d * d; s3 += d * d * d; s4 += d * d * d * d; sq += v * v;
+    peak = Math.max(peak, Math.abs(v)); lo = Math.min(lo, v); hi = Math.max(hi, v);
+  }
+  const m2 = s2 / n, rms = Math.sqrt(sq / n);
+  return {
+    mean: m, std: Math.sqrt(m2), rms: rms, peak: peak, p2p: hi - lo,
+    crest: peak / rms,
+    skew: (s3 / n) / Math.pow(m2, 1.5),          // scipy.stats.skew (biased)
+    kurtosis: (s4 / n) / (m2 * m2) - 3,           // scipy.stats.kurtosis (Fisher, biased)
+  };
+}
+
+function fftPower(re, im) {  // in-place radix-2 FFT, returns |X|^2
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len;
+    for (let i = 0; i < n; i += len) {
+      for (let k = 0; k < len / 2; k++) {
+        const wr = Math.cos(ang * k), wi = Math.sin(ang * k);
+        const a = i + k, b = a + len / 2;
+        const tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+  }
+  return re.map((r, k) => r * r + im[k] * im[k]);
+}
+
+// scipy.signal.welch(x - mean, fs=1, nperseg=1024): periodic Hann window, 50%
+// overlap, constant detrend per segment, one-sided. Absolute scaling cancels
+// in every feature, so only relative power is computed.
+function welch(x, nperseg = 1024) {
+  const step = nperseg / 2, nseg = Math.floor((x.length - nperseg) / step) + 1;
+  const win = Array.from({ length: nperseg }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / nperseg));
+  const nfreq = nperseg / 2 + 1, psd = new Array(nfreq).fill(0);
+  for (let s = 0; s < nseg; s++) {
+    const seg = x.slice(s * step, s * step + nperseg), m = mean(seg);
+    const re = seg.map((v, i) => (v - m) * win[i]), im = new Array(nperseg).fill(0);
+    const p = fftPower(re, im);
+    for (let k = 0; k < nfreq; k++) psd[k] += p[k];
+  }
+  for (let k = 1; k < nfreq - 1; k++) psd[k] *= 2;  // one-sided doubling, not DC or Nyquist
+  const freqs = Array.from({ length: nfreq }, (_, k) => k / nperseg);
+  return [freqs, psd];
+}
+
+function freqFeatures(x) {
+  const m = mean(x);
+  const [freqs, psd] = welch(x.map((v) => v - m));
+  let total = 0, weighted = 0, best = 0;
+  for (let k = 0; k < psd.length; k++) {
+    total += psd[k]; weighted += freqs[k] * psd[k];
+    if (psd[k] > psd[best]) best = k;
+  }
+  const out = { centroid: weighted / total, dominant_freq: freqs[best] };
+  BANDS.forEach(([low, high], i) => {
+    let s = 0;
+    for (let k = 0; k < psd.length; k++) if (freqs[k] >= low && freqs[k] < high) s += psd[k];
+    out["band" + (i + 1)] = s / total;
+  });
+  return out;
+}
+
+function cutFeatures(signals) {  // signals: {channel: array}
+  const features = {};
+  for (const ch of CHANNELS) {
+    const both = { ...timeFeatures(signals[ch]), ...freqFeatures(signals[ch]) };
+    for (const [name, value] of Object.entries(both)) features[ch + "_" + name] = value;
+  }
+  return features;
+}
+
+function parseCsv(text) {
+  const lines = text.trim().split(/\r?\n/);
+  const header = lines[0].split(",").map((h) => h.trim().replace(/^"|"$/g, ""));
+  const missing = CHANNELS.filter((c) => !header.includes(c));
+  if (missing.length) throw new Error("Missing columns: " + missing.join(", "));
+  const cols = CHANNELS.map((c) => header.indexOf(c));
+  const signals = Object.fromEntries(CHANNELS.map((c) => [c, []]));
+  for (let i = 1; i < lines.length; i++) {
+    const parts = lines[i].split(",");
+    CHANNELS.forEach((c, j) => signals[c].push(Number(parts[cols[j]])));
+  }
+  const n = signals[CHANNELS[0]].length;
+  if (n < MIN_SAMPLES) throw new Error("Need at least " + MIN_SAMPLES + " samples, got " + n + ".");
+  return signals;
+}
+
+function predictWear(text) {  // same answer as the API's /predict
+  const features = cutFeatures(parseCsv(text));
+  let wear = MODEL.intercept;
+  MODEL.columns.forEach((c, i) => {
+    wear += MODEL.coef[i] * (features[c] - MODEL.mean[i]) / MODEL.scale[i];
+  });
+  if (!Number.isFinite(wear)) throw new Error("Signals produced invalid features (e.g. a flat channel).");
+  wear = Math.max(wear, 0);
+  const r = (v) => Math.round(v * 10) / 10;
+  return { wear_um: r(wear), lower_um: r(Math.max(wear - MODEL.q, 0)), upper_um: r(wear + MODEL.q),
+           confidence: 1 - MODEL.alpha, note: NOTE };
+}
+</script>
+<script>
+const $ = (id) => document.getElementById(id);
+let chosen = null;
+
+function pick(file) {
+  chosen = file;
+  $("drop-text").innerHTML = file ? "<strong>" + file.name.replace(/</g, "&lt;") +
+    "</strong> selected" : "<strong>Choose a CSV file</strong> or drag it here";
+  $("go").disabled = !file;
+}
+$("drop").onclick = () => $("file").click();
+$("drop").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") $("file").click(); };
+$("file").onchange = () => pick($("file").files[0]);
+$("drop").ondragover = (e) => { e.preventDefault(); $("drop").classList.add("over"); };
+$("drop").ondragleave = () => $("drop").classList.remove("over");
+$("drop").ondrop = (e) => {
+  e.preventDefault(); $("drop").classList.remove("over");
+  if (e.dataTransfer.files.length) pick(e.dataTransfer.files[0]);
+};
+
+function verdict(r, limit) {
+  if (r.upper_um < limit) return ["ok", "Within the limit",
+    "The whole interval is below the " + limit + " µm limit."];
+  if (r.lower_um > limit) return ["bad", "Replace the tool",
+    "Even the low end of the interval is above the " + limit + " µm limit."];
+  return ["warn", "Uncertain: inspect the tool",
+    "The interval includes the " + limit + " µm limit, so the model can't say which side the tool is on."];
+}
+
+function drawGauge(r, limit) {
+  const svg = $("gauge"), W = svg.clientWidth || 600, top = 18, h = 18;
+  const max = Math.max(limit * 1.3, r.upper_um * 1.1);
+  const x = (v) => (v / max) * W;
+  const css = getComputedStyle(document.documentElement);
+  const c = (name) => css.getPropertyValue(name).trim();
+  const ticks = [];
+  const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 5, 10].find((m) => m * mag >= raw) * mag;
+  for (let v = 0; v <= max; v += step) {
+    ticks.push('<line x1="' + x(v) + '" x2="' + x(v) + '" y1="' + (top + h) + '" y2="' + (top + h + 5) +
+      '" stroke="' + c("--muted") + '"/><text x="' + x(v) + '" y="' + (top + h + 19) +
+      '" font-size="12" text-anchor="middle" fill="' + c("--muted") + '">' + v + '</text>');
+  }
+  svg.innerHTML =
+    '<rect x="0" y="' + top + '" width="' + W + '" height="' + h + '" rx="4" fill="' + c("--line") + '"/>' +
+    '<rect x="' + x(r.lower_um) + '" y="' + top + '" width="' + (x(r.upper_um) - x(r.lower_um)) +
+      '" height="' + h + '" rx="4" fill="' + c("--band") + '"/>' +
+    '<line x1="' + x(r.wear_um) + '" x2="' + x(r.wear_um) + '" y1="' + (top - 4) + '" y2="' + (top + h + 4) +
+      '" stroke="' + c("--accent") + '" stroke-width="3"/>' +
+    '<line x1="' + x(limit) + '" x2="' + x(limit) + '" y1="' + (top - 10) + '" y2="' + (top + h + 4) +
+      '" stroke="' + c("--bad") + '" stroke-width="2" stroke-dasharray="4 3"/>' +
+    '<text x="' + x(limit) + '" y="' + (top - 13) + '" font-size="12" text-anchor="middle" fill="' +
+      c("--bad") + '">limit ' + limit + '</text>' + ticks.join("");
+}
+
+let last = null;
+function show(r) {
+  last = r;
+  const limit = Number($("limit").value) || 300;
+  $("wear").textContent = r.wear_um;
+  $("low").textContent = r.lower_um;
+  $("high").textContent = r.upper_um;
+  const [cls, label, why] = verdict(r, limit);
+  $("verdict").className = "verdict " + cls;
+  $("verdict").textContent = label;
+  $("explain").textContent = why;
+  $("note").textContent = r.note;
+  $("result").classList.remove("hidden");
+  drawGauge(r, limit);
+}
+$("limit").oninput = () => { if (last) show(last); };
+window.onresize = () => { if (last) show(last); };
+
+$("go").onclick = async () => {
+  $("go").disabled = true; $("go").textContent = "Estimating...";
+  $("error").classList.add("hidden");
+  try {
+    const text = await chosen.text();
+    await new Promise((done) => setTimeout(done, 0));  // let the button text update first
+    show(predictWear(text));
+  } catch (err) {
+    $("result").classList.add("hidden");
+    $("error").textContent = "Couldn't estimate wear: " + err.message;
+    $("error").classList.remove("hidden");
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Estimate wear";
+  }
+};
+</script>
+</body>
+</html>

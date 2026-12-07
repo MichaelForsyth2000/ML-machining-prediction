@@ -60,6 +60,8 @@ PAGE_HTML = """<!doctype html>
   .gauge svg { width: 100%; height: 70px; display: block; overflow: visible; }
   .note, .footer { color: var(--muted); font-size: .9rem; }
   .error { color: var(--bad); }
+  .sample { margin: 12px 0 0; }
+  code { font-size: .85em; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
   a { color: var(--accent); }
 </style>
 </head>
@@ -74,6 +76,11 @@ PAGE_HTML = """<!doctype html>
       <div id="drop-text"><strong>Choose a CSV file</strong> or drag it here</div>
       <div class="note">Columns F_x, F_y, F_z, M_z, A_x, A_y, A_z, at least 1,024 rows</div>
     </div>
+    <p class="note sample">No file to hand? Download a real cut from the
+    <a href="https://drive.google.com/drive/folders/1eBhTSXMd8jVITfQoJifC50fE_NIFqb89"
+    target="_blank" rel="noopener">HMoTP dataset authors' Google Drive</a>:
+    for example <code>CuttingSignalsT02/T02_100.csv</code> (a worn tool, about 2 MB)
+    or <code>CuttingSignalsT01/T01_010.csv</code> (a nearly new one).</p>
     <input id="file" type="file" accept=".csv,text/csv">
     <div class="row">
       <label class="limit" for="limit">Wear limit (µm)</label>
@@ -96,7 +103,9 @@ PAGE_HTML = """<!doctype html>
   <p class="footer">This is an estimate of current wear for one cut, not a forecast. The model
   was calibrated on 3 tools from one published milling study, so on other machines,
   sensors or materials it needs recalibrating first. Developers: see the
-  <a href="/docs">API docs</a>.</p>
+  <a href="/docs">API docs</a>. Code, method and full report on
+  <a href="https://github.com/MichaelForsyth2000/ML-machining-prediction" target="_blank" rel="noopener">GitHub</a>.
+  Data: Wang et al., <i>Robotics and Computer-Integrated Manufacturing</i> 88 (2024) 102723.</p>
 </main>
 
 <script>
@@ -135,7 +144,8 @@ function drawGauge(r, limit) {
   const css = getComputedStyle(document.documentElement);
   const c = (name) => css.getPropertyValue(name).trim();
   const ticks = [];
-  const step = max > 600 ? 200 : 100;
+  const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 5, 10].find((m) => m * mag >= raw) * mag;
   for (let v = 0; v <= max; v += step) {
     ticks.push('<line x1="' + x(v) + '" x2="' + x(v) + '" y1="' + (top + h) + '" y2="' + (top + h + 5) +
       '" stroke="' + c("--muted") + '"/><text x="' + x(v) + '" y="' + (top + h + 19) +

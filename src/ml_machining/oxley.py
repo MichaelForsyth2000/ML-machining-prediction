@@ -39,7 +39,7 @@ C_VALUES = np.linspace(2, 10, 33)[None, :, None]
 DELTA_VALUES = np.linspace(0.005, 0.2, 40)[:, None, None]
  
 NO_SOLUTION = {"Fc": np.nan, "Ff": np.nan, "phi_deg": np.nan, "C": np.nan,
-               "delta": np.nan, "T_int_K": np.nan}
+               "delta": np.nan, "T_int_K": np.nan, "T_shear_K": np.nan}
  
  
 def flow_stress(material, strain, strain_rate, T):
@@ -58,7 +58,7 @@ def oxley_forces(material, h_mm, v_m_min, rake_deg=0.0):
     T_melt and T_room (K), density rho (kg/m^3), specific heat cp (J/kgK) and
     thermal conductivity k (W/mK).
     Also returns the shear angle (degrees), the solved C and delta, and the
-    tool-chip interface temperature (K). All NaN if no consistent solution exists.
+    tool-chip interface and shear-plane temperatures (K). All NaN if no consistent solution exists.
     """
     m = material
     rake = np.radians(rake_deg)
@@ -148,7 +148,8 @@ def oxley_forces(material, h_mm, v_m_min, rake_deg=0.0):
     return {"Fc": float(Fc_d[d]), "Ff": float(at_root(Ff)[d, c]),
             "phi_deg": float(np.degrees(at_root(phi)[d, c])),
             "C": float(C_VALUES.ravel()[c]), "delta": float(DELTA_VALUES.ravel()[d]),
-            "T_int_K": float(at_root(T_int)[d, c])}
+            "T_int_K": float(at_root(T_int)[d, c]),
+            "T_shear_K": float(at_root(T_ab)[d, c])}
  
  
 # The two ETH materials (Klippel et al. 2024). A, B, n, C and the reference

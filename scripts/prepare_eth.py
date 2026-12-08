@@ -26,7 +26,7 @@ OUT = REPO_ROOT / "data" / "processed" / "eth_tests.csv"
 
 COLUMNS = ["vc_m_min", "f_mm", "Fc_N_mm", "Fc_std", "Ff_N_mm", "Ff_std",
            "edge_radius_um", "edge_radius_std", "chip_thickness_um", "chip_thickness_std",
-           "cut_length_mm", "chip_temp_K", "wear"]
+           "cut_length_mm", "chip_temp_C", "wear"]
 
 # One table row: test number, 12 numbers (or "-" if not measured), wear class, status
 ROW = re.compile(r"^\s*(V\d{4})\s+" + r"(\S+)\s+" * 12 + r"([LMH])\s+(.+?)\s*$")

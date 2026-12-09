@@ -25,13 +25,18 @@ reasoning behind each decision, what went wrong, and the references.
   promise when calibrated the way the model is used: by tool, by material,
   or growing with distance from the training data (22–46% → 80–91% coverage
   on the furthest cases).
+- **Material constants with error bars.** Bayesian inference (MCMC) on
+  real titanium and steel forces, through Oxley's theory and a neural
+  surrogate of it. Adding the cutting edge's ploughing force cut the
+  held-out error from 47% to 8.6% on titanium's feed force, with 90%
+  intervals that covered 85 to 90% of unseen tests.
 - **From model to tool.** A FastAPI service in Docker with an upload page,
   plus an LLM maintenance assistant that calls it, evaluated on 42 questions
   with known answers (40/42 for both Opus 5.5 and Haiku 5.5).
 
 **Skills shown:** Python, scikit-learn, PyTorch, signal processing,
-physics-informed ML (Kienzle, Merchant, Oxley with Johnson-Cook), conformal
-prediction, out-of-distribution testing, FastAPI, Docker, pytest and GitHub
+physics-informed ML (Kienzle, Merchant, Oxley with Johnson-Cook), Bayesian
+inference and MCMC (emcee), surrogate modelling, conformal prediction, out-of-distribution testing, FastAPI, Docker, pytest and GitHub
 Actions, LLM tool use with the Claude API, LLM evaluation.
 
 ![Random split vs leave-one-tool-out RMSE](figures/headline_random_vs_loto.png)
@@ -44,6 +49,7 @@ Actions, LLM tool use with the Claude API, LLM evaluation.
 | Wear API + assistant | Can an operator use it safely? | Part 1 model | Upload page, verdicts, LLM that never invents numbers |
 | 2. Cutting force | Does physics + ML work on a new material? | 30 synthetic materials + real Ti6Al4V and Ck45 forces | Hybrid wins where its physics is right |
 | 3. Extrapolation | How far outside the training data can you trust it? | 80 materials, forces from Oxley's theory | Error grows with distance; intervals must too |
+| 4. Material constants | Which Johnson-Cook constants do real forces support? | Real Ti6Al4V and Ck45 forces via Oxley | Forces pin down 2 of 5 constants; fix the physics before trusting the fit |
 
 The Part 1 walkthrough is in
 [notebooks/part1_tool_wear.ipynb](notebooks/part1_tool_wear.ipynb).
@@ -73,6 +79,16 @@ inside / outside the training region):
 | 22 / 27 | 3.4 / 32 | 5.7 / 81 | 2.5 / 18 | 3.6 / **8.6** |
 
 ![Error vs distance from the training data](figures/extrapolation.png)
+
+**Inferring Johnson-Cook constants from real forces** (held-out feed and
+speed conditions, median % error / 90% interval coverage):
+
+| | Fc, Ti6Al4V | Ff, Ti6Al4V | Fc, Ck45 | Ff, Ck45 |
+|---|---|---|---|---|
+| Tensile-test constants, sharp tool | 10.5 / – | 47.2 / – | 8.4 / – | 13.1 / – |
+| Posterior, with edge ploughing force | **2.6 / 89%** | **8.6 / 88%** | **2.9 / 85%** | **2.8 / 90%** |
+
+![Prior vs posterior for each constant](figures/jc_posterior.png)
 
 ## Wear check page
 
@@ -118,7 +134,7 @@ python3 -m pytest
 ```
 
 Every other script, the maintenance assistant and the evaluation harness
-are covered in [section 13 of the report](docs/report.md#13-data-and-reproducing-the-results).
+are covered in [section 14 of the report](docs/report.md#14-data-and-reproducing-the-results).
 
 ## Data
 
@@ -137,8 +153,9 @@ The datasets aren't redistributed here. The scripts expect them in
 
 This is a portfolio project that demonstrates methods, not a validated
 production tool. Part 1 uses 3 tools from one study, Part 2 trains on
-synthetic materials built on my own assumptions, and Part 3 is judged
-against a physics model rather than measurements. The report says where
+synthetic materials built on my own assumptions, Part 3 is judged
+against a physics model rather than measurements, and Part 4's constants
+are only as good as Oxley's model. The report says where
 each result can and can't be trusted.
 
 ## Licence

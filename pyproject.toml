@@ -17,6 +17,7 @@ dev = ["pytest", "jupyter", "httpx", "pypdf"]
 cnn = ["torch"]
 api = ["fastapi", "uvicorn", "python-multipart"]
 assistant = ["anthropic", "httpx"]
+bayes = ["emcee", "corner"]
 
 [build-system]
 requires = ["setuptools>=61"]

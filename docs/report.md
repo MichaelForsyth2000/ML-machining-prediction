@@ -19,16 +19,17 @@ way, and the references.
 6. [LLM maintenance assistant and its evaluation](#6-llm-maintenance-assistant-and-its-evaluation)
 7. [Part 2: cutting force](#7-part-2-cutting-force)
 8. [Part 3: extrapolation](#8-part-3-extrapolation)
-9. [Design decisions](#9-design-decisions)
-10. [What went wrong and what I learned](#10-what-went-wrong-and-what-i-learned)
-11. [What this means on the shop floor](#11-what-this-means-on-the-shop-floor)
-12. [Limitations and future work](#12-limitations-and-future-work)
-13. [Data and reproducing the results](#13-data-and-reproducing-the-results)
-14. [References](#14-references)
+9. [Part 4: material constants from cutting forces](#9-part-4-material-constants-from-cutting-forces)
+10. [Design decisions](#10-design-decisions)
+11. [What went wrong and what I learned](#11-what-went-wrong-and-what-i-learned)
+12. [What this means on the shop floor](#12-what-this-means-on-the-shop-floor)
+13. [Limitations and future work](#13-limitations-and-future-work)
+14. [Data and reproducing the results](#14-data-and-reproducing-the-results)
+15. [References](#15-references)
 
 ## 1. Summary
 
-I built three connected studies of machine learning for machining, each
+I built four connected studies of machine learning for machining, each
 asking the same question: does the model still work on something it hasn't
 seen?
 
@@ -60,7 +61,19 @@ seen?
   Intervals whose width grows with that distance restored coverage from
   22 to 46% to 80 to 91%.
 
-The thread through all three: how you validate matters more than which
+- **Material constants from forces (Part 4).** I turned Oxley's theory
+  around and used Bayesian inference (MCMC) to find which Johnson-Cook
+  constants are consistent with the real ETH forces, with uncertainty. The
+  forces only pin down about two combinations of the five constants, so
+  tensile-test priors do the rest. Oxley's sharp-tool assumption had to be
+  fixed with an edge ploughing force first: without it the feed-force
+  scatter was 69% and the constants were bent to hide the error. With it,
+  held-out tests were predicted to 2.6 to 2.9% (cutting force) and 2.8 to
+  8.6% (feed force), and the 90% intervals covered 85 to 90% of them. The
+  data want titanium's thermal softening exponent at about 0.39, half the
+  literature value, which I can't yet explain.
+
+The thread through all four: how you validate matters more than which
 model you pick, physics anchors stop ML failing badly, and an honest
 uncertainty estimate has to be calibrated the same way the model will be
 used.
@@ -96,6 +109,11 @@ validated production tool.
   measurements. I checked Oxley against the real ETH forces first, so I
   know where it can be trusted (cutting force at normal speeds) and where
   it can't.
+- Material constants (Part 4) are inferred from the real ETH forces, but
+  through Oxley's model, so they are "the constants that make Oxley match
+  the forces", not independent material measurements. Only Ti6Al4V has
+  enough tests (88 at 36 feed/speed conditions) to say much; Ck45 has 20
+  tests at 7 conditions.
 
 
 ## 4. Part 1: tool wear
@@ -615,7 +633,168 @@ may not correspond to a real alloy. One random split of materials and one
 seed per model. The thermal softening exponent m for the two ETH materials
 comes from the literature, because the paper didn't measure it.
 
-## 9. Design decisions
+## 9. Part 4: material constants from cutting forces
+
+### Why this part
+
+Part 3 ran Oxley's theory forwards: Johnson-Cook constants in, forces out.
+In practice the question is often the other way round. You have forces
+from a few test cuts and want the material model that explains them, for
+example to set up a cutting simulation. Fitting the constants gives one set
+of numbers but says nothing about how sure you can be of each one. So I
+used Bayesian inference: start from what the tensile tests say (the
+prior), see how the forces change that (the posterior), and get an
+uncertainty on every constant and every prediction.
+
+### What can the forces see?
+
+![How each constant moves Oxley's forces](../figures/jc_sensitivity.png)
+
+Before running any statistics, I scaled each of the five Johnson-Cook
+constants (A, B, n, C, m) by 0.8 to 1.2, one at a time, and re-ran Oxley
+at every feed and speed I would calibrate on. I only used tests where Part 3
+showed Oxley is reasonable: feeds above 0.1 mm, and for Ck45 speeds of 60
+m/min and above. That left 88 titanium tests at 36 feed/speed conditions,
+and 7 conditions for Ck45.
+
+- For titanium, the cutting force depends mainly on A and m, and the feed
+  force on A (in the opposite direction) and n. C barely matters.
+- Of the five singular values of the sensitivity matrix, two are large
+  (3.6 and 2.4) and three are tiny (0.07 to 0.21). The forces really only
+  determine **two combinations** of the five constants.
+- B and m trade off strongly (correlation −0.87 for titanium), as do A and
+  B for Ck45 (−0.86).
+
+A least-squares fit would still return five confident-looking numbers.
+This is the main reason to go Bayesian: where the forces say nothing, the
+posterior should simply stay at the prior, and it should say so.
+
+### A fast stand-in for Oxley
+
+The MCMC needs the forces for hundreds of thousands of candidate sets of
+constants. At about 30 ms per Oxley call and 36 conditions, that would take over a
+week.
+So I trained a small neural network (two layers of 64 tanh units) on 4,000
+Oxley runs per material, spread over the constants and conditions with a
+Latin hypercube. On runs it never saw, its median error was 0.3% (Fc) and
+0.7% (Ff) for titanium, and 0.8% and 1.2% for Ck45. That's far smaller than
+Oxley's own error against reality. It is also smooth, whereas Oxley's grid
+solver moves in small steps that would make the sampler jitter.
+
+![Surrogate vs Oxley](../figures/surrogate_check.png)
+
+### The model
+
+- **Prior:** each constant as a factor on its tensile-test value,
+  log-normal, about ±10% for A, B, n and C (measured by ETH). The paper
+  didn't measure m, so it got ±30% around the literature value.
+- **Likelihood:** log(measured force) = log(predicted force) + noise, with
+  the noise level for Fc and Ff also inferred.
+- **Sampler:** emcee's ensemble sampler (Goodman and Weare, 2010), 32
+  walkers × 20,000 steps. It copes well with correlated parameters, and
+  the runs I checked were 86 to 174 autocorrelation times long (50 is the
+  usual minimum).
+
+First, a **recovery check**. I made fake titanium forces with the real
+Oxley model, using known constants and a known edge force, and added noise.
+The sampler found 8 of the 9 true values inside its 90% intervals, which
+is about what 90% intervals should do. The feed-force edge coefficient came
+out at 1.98 against a true 2.0.
+
+### Oxley's missing feed force, done properly
+
+With no correction, the constants have to explain all of Oxley's error.
+For titanium, the feed-force scatter came out at **69%**. The constants
+simply can't make up for Oxley missing half the feed force.
+
+My first fix was a percentage bias on each force. It looked like it
+converged, but titanium's m ended up squashed against the bottom of its
+allowed range, with a very narrow interval. A posterior stuck against a
+limit means the model is wrong somewhere. The missing force comes from the
+rounded cutting edge ploughing the surface (Albrecht, 1960), and that adds
+a roughly fixed amount per µm of edge radius, whatever the feed. A
+percentage can't copy that, so the sampler bent m to fake the trend.
+
+So I replaced the bias with a **ploughing force**: a coefficient (N/mm per
+µm) times the edge radius ETH measured before each test, one coefficient
+for Fc and one for Ff. This is the same idea as Kennedy and O'Hagan's
+(2001) model discrepancy, but with a physical form instead of a free one.
+
+| Scatter (sigma) | No correction | With edge force |
+|---|---|---|
+| Ti6Al4V, Fc | 10% | **3.8%** |
+| Ti6Al4V, Ff | 69% | **14.7%** |
+| Ck45, Fc | 8.3% | **3.7%** |
+| Ck45, Ff | 10.7% | **3.0%** |
+
+### What the forces say about the constants
+
+![Prior vs posterior](../figures/jc_posterior.png)
+
+| With edge force | Tensile / literature | Posterior median (90% interval) |
+|---|---|---|
+| Ti6Al4V A (MPa) | 867 | 1081 (947–1192) |
+| Ti6Al4V B (MPa) | 344 | 292 (251–340) |
+| Ti6Al4V n | 0.361 | 0.284 (0.248–0.323) |
+| Ti6Al4V m | 0.8 | **0.39 (0.35–0.45)** |
+| Ti6Al4V edge force Fc / Ff (N/mm per µm) | | 1.98 / 2.55 |
+| Ck45 A (MPa) | 392 | 430 (373–495) |
+| Ck45 m | 1.0 | 0.93 (0.75–1.17) |
+| Ck45 edge force Fc / Ff (N/mm per µm) | | 0.89 / 2.20 |
+
+- **Ck45 agrees with its tensile tests.** Every constant stays within its
+  prior, so the cutting forces and the tensile tests tell the same story,
+  within what 7 conditions can show.
+- **Titanium wants much stronger thermal softening.** m comes out at about
+  0.39, half the literature value of 0.8 and well outside the prior, with A
+  about 25% higher to compensate (the two trade off strongly in the corner
+  plot below). C stays at its prior, as F1 predicted.
+- **The edge forces are the right size.** At a typical 38 µm edge, 2.55
+  N/mm per µm is about 97 N/mm of extra feed force, which is roughly the
+  gap Part 3 found.
+
+![Titanium posterior, every pair of parameters](../figures/jc_corner_Ti6Al4V.png)
+
+I can't yet say whether titanium's low m is real or whether m is covering
+for Oxley's temperature model, which is empirical and was fitted to
+steels. I planned to check it against ETH's measured chip temperatures, but
+those turned out to be rough estimates from the tempering colours on steel
+chips, so there are none for titanium. It stays an open question.
+
+### Does it predict tests it hasn't seen?
+
+![Held-out tests](../figures/jc_validation.png)
+
+I split the feed/speed conditions into four groups, ran the MCMC on three,
+and predicted the fourth with 90% posterior predictive intervals. These
+include both the uncertainty in the constants and the scatter of a single
+test. I held out whole conditions so repeats at the same feed and speed
+couldn't leak between training and testing.
+
+| Held-out tests | Median error, tensile constants (Part 3) | Median error, with edge force | 90% coverage | Median interval width |
+|---|---|---|---|---|
+| Ti6Al4V, Fc | 10.5% | **2.6%** | 89% | 13% |
+| Ti6Al4V, Ff | 47.2% | **8.6%** | 88% | 52% |
+| Ck45, Fc | 8.4% | **2.9%** | 85% | 15% |
+| Ck45, Ff | 13.1% | **2.8%** | 90% | 11% |
+
+The intervals are honest: 85 to 90% coverage, and Ck45's 85% comes from
+just 20 tests. The comparison without the edge force shows why coverage
+has to be read alongside width. For titanium's feed force it covered 95% of
+tests, but only because its intervals were about 280% wide. That's honest,
+but useless.
+
+### Limitations
+
+The constants are "the values that make Oxley match these forces", not
+independent material measurements. Any error in Oxley's thermal model ends
+up in m and A. Only the feeds and speeds where Oxley works were used, so
+the posterior says nothing about low feeds or low-speed steel. Ck45 rests
+on 7 conditions. The edge force is linear in edge radius and doesn't
+depend on feed or speed, which is the simplest form that worked. One MCMC
+run per model, although every chain passed the convergence check.
+
+## 10. Design decisions
 
 The main choices I made, why, and what I decided against.
 
@@ -722,7 +901,27 @@ The main choices I made, why, and what I decided against.
   the average case. Scaling it by distance from the training data is a
   simple, transparent fix that I could check directly.
 
-## 10. What went wrong and what I learned
+### Part 4: material constants from forces
+
+- **Bayesian, not a best fit.** The sensitivity check showed the forces
+  only see about two combinations of five constants. A least-squares fit
+  would still return five confident-looking numbers; the posterior shows
+  which ones the data actually moved and which just stayed at the prior.
+- **Tensile-test priors.** ETH measured A, B, n and C, so ignoring them
+  would throw information away. m wasn't measured, so it got a wide prior.
+- **A neural surrogate for the MCMC.** Running Oxley inside the sampler
+  would take over a week. The surrogate takes seconds, is within about 1%
+  of Oxley, and is smooth where Oxley steps.
+- **Recovery check before real data.** Fake forces from Oxley with known
+  constants and a known edge force. If the method couldn't find those, the
+  real results would mean nothing.
+- **Edge force as physics, not a fudge factor.** The measured edge radius
+  is in the data and ploughing is a known mechanism, so a force per µm of
+  radius explains Oxley's error instead of hiding it in the constants.
+- **Whole conditions held out.** Otherwise repeats at the same feed and
+  speed would leak between training and testing.
+
+## 11. What went wrong and what I learned
 
 Not everything worked first time. These are the moments that changed how I
 approached the rest of the project.
@@ -772,8 +971,21 @@ approached the rest of the project.
   of titanium's feed force (no edge radius) and is badly wrong for steel at
   low speeds. Without that check, Part 3's "truth" would have been
   unexamined.
+- **A posterior stuck against a limit was the model telling me it was
+  wrong.** My first fix for Oxley's missing feed force was a percentage
+  bias. The MCMC seemed to converge, but titanium's m sat exactly at the
+  bottom of its allowed range with a suspiciously narrow interval. The
+  missing force is a fixed amount per µm of edge radius, not a percentage,
+  so the sampler bent m to fake the trend. A ploughing force instead cut
+  the feed-force scatter from 28% to 15% and freed m. Lesson: a tight
+  posterior isn't a good one if it's pressed against a wall.
+- **A check I planned couldn't be done, and that was worth knowing.** I
+  wanted to test titanium's low m against ETH's chip temperatures. Reading
+  the paper properly showed they are rough estimates from tempering colours,
+  in °C, between 200 and 360 °C, and for steel only. I'd also labelled
+  them as kelvin in Part 2. I dropped the check and fixed the label.
 
-## 11. What this means on the shop floor
+## 12. What this means on the shop floor
 
 The numbers matter because they map onto decisions.
 
@@ -801,10 +1013,11 @@ The numbers matter because they map onto decisions.
   cheap, and widening the interval with distance turns "the model doesn't
   know" into a number a planner can act on.
 
-## 12. Limitations and future work
+## 13. Limitations and future work
 
 **Limitations.** Every part has a small evidence base: 3 tools in Part 1,
-2 real materials in Part 2, and a physics model as the truth in Part 3.
+2 real materials in Parts 2 and 4, and a physics model as the truth in
+Part 3.
 Most results come from one seed or one random split. The synthetic effects
 in Part 2 are my assumptions. I assumed the HMoTP wear units are µm and
 didn't use the sampling rate. The assistant evaluation has 42 questions and
@@ -817,14 +1030,17 @@ judge (Opus 5.5) also grades its own answers on the wording checks.
   see whether the 10-cut batch effect is specific to HMoTP.
 - Features relative to each tool's first cuts, to cancel tool and batch
   offsets.
-- Add edge radius to the Part 3 physics (a ploughing term) and check it
-  against the measured ETH edge radii.
+- Add Part 4's edge ploughing term to the Part 3 physics, so the
+  extrapolation study covers edge radius too.
+- Explain titanium's low m: measure chip or tool temperatures with a
+  pyrometer or IR camera, or use a model with a better thermal description,
+  and see whether m moves back towards 0.8.
 - Several seeds and splits for every result, with spread reported.
 - Host the full API (not just the page) so other programs can call it; the
   assistant stays local, because it needs an API key.
 
 
-## 13. Data and reproducing the results
+## 14. Data and reproducing the results
 
 ### Getting the data
 
@@ -905,6 +1121,15 @@ python3 scripts/plot_material_space.py
 python3 scripts/run_extrapolation_intervals.py # intervals out of distribution
 ```
 
+Part 4 (needs the ETH data, plus `python3 -m pip install -e ".[bayes]"`):
+
+```
+python3 scripts/check_jc_sensitivity.py  # which constants the forces can see (~1 min)
+python3 scripts/train_surrogate.py       # neural surrogate of Oxley (~5 min)
+python3 scripts/run_jc_mcmc.py           # recovery check + MCMC (~3 min)
+python3 scripts/validate_jc.py           # held-out conditions (~5 min)
+```
+
 The notebook in `notebooks/` reads only the committed `results/` and
 `figures/`, so it runs without downloading the data.
 
@@ -968,11 +1193,12 @@ python3 -m pytest
 ```
 
 The tests run on small fake data generated on the fly (a tiny dataset with
-the same file layout as HMoTP, a few synthetic materials for Part 2, and
-quick Oxley checks for Part 3), so they need no real data. GitHub Actions runs them, plus the Part 2 demo, on
+the same file layout as HMoTP, a few synthetic materials for Part 2,
+quick Oxley checks for Part 3, and a known formula standing in for Oxley
+so the Part 4 MCMC can be checked against a known answer), so they need no real data. GitHub Actions runs them, plus the Part 2 demo, on
 every push with Python 3.10 and 3.14.
 
-## 14. References
+## 15. References
 
 **Data**
 
@@ -1039,3 +1265,20 @@ every push with Python 3.10 and 3.14.
     '19), 2019, 220–229.
 19. L. Zheng et al., "Judging LLM-as-a-judge with MT-Bench and Chatbot
     Arena", *Advances in Neural Information Processing Systems*, 36 (2023).
+
+**Bayesian calibration (Part 4)**
+
+20. P. Albrecht, "New developments in the theory of the metal-cutting
+    process. Part I: the ploughing process in metal cutting", *Journal of
+    Engineering for Industry*, 82 (1960) 348–357.
+21. M. C. Kennedy, A. O'Hagan, "Bayesian calibration of computer models",
+    *Journal of the Royal Statistical Society: Series B*, 63 (2001) 425–464.
+22. J. Goodman, J. Weare, "Ensemble samplers with affine invariance",
+    *Communications in Applied Mathematics and Computational Science*, 5
+    (2010) 65–80.
+23. D. Foreman-Mackey, D. W. Hogg, D. Lang, J. Goodman, "emcee: the MCMC
+    hammer", *Publications of the Astronomical Society of the Pacific*, 125
+    (2013) 306–312.
+24. M. D. McKay, R. J. Beckman, W. J. Conover, "A comparison of three
+    methods for selecting values of input variables in the analysis of
+    output from a computer code", *Technometrics*, 21 (1979) 239–245.
